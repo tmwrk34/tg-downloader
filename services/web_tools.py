@@ -394,7 +394,9 @@ class WebToolsService:
                 resp = await s.get(cleaned, allow_redirects=True)
                 if resp.status_code >= 400:
                     return None
-                content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                content_type = (
+                    (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                )
                 raw = resp.content
                 if not raw or len(raw) > max_bytes:
                     return None

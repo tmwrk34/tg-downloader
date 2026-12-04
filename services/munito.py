@@ -10,6 +10,7 @@ import base64
 import contextlib
 import json
 import logging
+import os
 import sqlite3
 import time
 from dataclasses import replace
@@ -113,8 +114,12 @@ class MunitoAIService(SQLiteWALService):
             base_url=self.base_url,
             model=self.default_model,
         )
-        # Auto-disable on-disk Mem0 during in-memory unit tests unless explicitly requested
-        use_mem0 = (resolved != ":memory:") if mem0_enabled is None else bool(mem0_enabled)
+        # Auto-disable on-disk Mem0 during unit tests unless explicitly requested
+        use_mem0 = (
+            (resolved != ":memory:" and "PYTEST_CURRENT_TEST" not in os.environ)
+            if mem0_enabled is None
+            else bool(mem0_enabled)
+        )
         self.mem0_service = LocalMem0Service(
             api_key=self.api_key,
             base_url=self.base_url,

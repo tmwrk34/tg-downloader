@@ -286,7 +286,7 @@ async def test_agentic_memory_tool_calls(tmp_path: Path):
         "forget_fact",
         "search_tavern_archives",
     }.issubset(tool_names)
-    assert "80/20 Rule" in DEFAULT_SYSTEM_PROMPT
+    assert "<chat_style_profile>" in DEFAULT_SYSTEM_PROMPT
 
     # Turn 1: Model invokes remember_fact, update_user_dossier, and search_tavern_archives
     mock_resp1 = AsyncMock()
@@ -381,7 +381,7 @@ async def test_agentic_memory_tool_calls(tmp_path: Path):
 
     # Now test forget_fact tool call
     messages: list[dict] = []
-    svc._execute_tool_calls(
+    await svc._execute_tool_calls(
         tool_calls=[
             {
                 "id": "call_forget_1",
