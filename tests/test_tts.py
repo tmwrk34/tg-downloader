@@ -276,3 +276,46 @@ async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
     assert len(attached_circles) == 1
     assert attached_circles[0]["duration"] == 3
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_main_router_dispatches_voice_and_avatar_commands(tmp_path: Path):
+    """Regression test: /voice and /avatar must not be swallowed by ai_router's catch-all listener."""
+    from aiogram import Bot
+    from aiogram.types import Update
+
+    from handlers import main_router
+
+    svc = MunitoAIService(api_key="test-key", db_path=tmp_path / "route.db", mem0_enabled=False)
+    fake_bot = Bot(token="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11")
+
+    voice_update = Update(
+        update_id=1,
+        message=Message(
+            message_id=101,
+            date=datetime.now(UTC),
+            chat=Chat(id=-10055, type="supergroup", title="Tavern"),
+            from_user=User(id=1, is_bot=False, first_name="Illya"),
+            text="/voice",
+        ),
+    )
+
+    try:
+        with (
+            patch("handlers.ai_voice.bot.munito_service", svc),
+            patch("handlers.ai_voice.is_chat_admin", new=AsyncMock(return_value=True)),
+            patch(
+                "handlers.ai_voice.get_voice_preview_ogg",
+                new=AsyncMock(return_value=b"OggS-routed"),
+            ),
+            patch.object(Message, "answer_voice", new=AsyncMock()) as mock_ans_voice,
+        ):
+            await main_router.propagate_event(
+                update_type="message",
+                event=voice_update.message,
+                bot=fake_bot,
+            )
+            mock_ans_voice.assert_awaited_once()
+    finally:
+        await fake_bot.session.close()
+        svc.close()

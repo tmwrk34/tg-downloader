@@ -9,9 +9,9 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
 
 from filters.admin import is_chat_admin
-from handlers.ai_memory import memory_command_handler, memory_router
-from handlers.ai_prompt import prompt_command_handler, prompt_router
-from handlers.ai_voice import voice_callback_handler, voice_command_handler, voice_router
+from handlers.ai_memory import memory_command_handler
+from handlers.ai_prompt import prompt_command_handler
+from handlers.ai_voice import voice_callback_handler, voice_command_handler
 from services.munito import (
     AVAILABLE_MODELS,
     build_ai_keyboard,
@@ -32,9 +32,6 @@ from utils.typing import keep_typing
 logger = logging.getLogger(__name__)
 
 ai_router = Router(name="ai")
-ai_router.include_router(memory_router)
-ai_router.include_router(prompt_router)
-ai_router.include_router(voice_router)
 
 
 async def _extract_bot_tag_prompt(message: Message, active_bot: Bot) -> tuple[bool, str]:
@@ -481,7 +478,7 @@ async def ai_callback_handler(callback: CallbackQuery) -> None:
             pass
 
 
-@ai_router.message(F.text | F.caption)
+@ai_router.message((F.text & ~F.text.startswith("/")) | (F.caption & ~F.caption.startswith("/")))
 async def chatter_message_listener(message: Message, active_bot: Bot | None = None) -> None:
     """
     Message listener for group conversation:

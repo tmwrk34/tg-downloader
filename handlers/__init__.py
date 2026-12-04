@@ -3,6 +3,9 @@ from __future__ import annotations
 from aiogram import Router
 
 from handlers.ai import ai_router
+from handlers.ai_memory import memory_router
+from handlers.ai_prompt import prompt_router
+from handlers.ai_voice import voice_router
 from handlers.base import base_router
 from handlers.chatter import chatter_router
 from handlers.dice import dice_router
@@ -17,7 +20,8 @@ from handlers.quote import quote_router
 # 4. Tavern Games Hub & Poker (/games, /poker)
 # 5. Chatter admin commands & callbacks (/chatter)
 # 6. Downloader (MediaUrlFilter intercepts TikTok, Pinterest, YouTube, Instagram)
-# 7. AI commands & AI/Chatter fallback listener (handles @bot mentions and Markov learning)
+# 7. AI sub-command routers (/memory, /prompt, /voice, /avatar, /circle) — MUST precede ai_router's fallback listener
+# 8. AI commands & AI/Chatter fallback listener (handles @bot mentions and Markov learning)
 router = Router(name="main_router")
 main_router = router
 router.include_routers(
@@ -27,6 +31,9 @@ router.include_routers(
     games_router,
     chatter_router,
     downloader_router,
+    memory_router,
+    prompt_router,
+    voice_router,
     ai_router,
 )
 
@@ -38,6 +45,9 @@ __all__ = [
     "downloader_router",
     "games_router",
     "main_router",
+    "memory_router",
+    "prompt_router",
     "quote_router",
     "router",
+    "voice_router",
 ]
