@@ -100,6 +100,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
 
     attached_images: list[dict[str, object]] = []
     attached_files: list[dict[str, object]] = []
+    attached_audio: list[dict[str, object]] = []
     try:
         async with keep_typing(active_bot, chat_id, action="typing"):
             reply_text = await bot.munito_service.generate_reply(
@@ -112,6 +113,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 user_name=user_name,
                 attached_images=attached_images,
                 attached_files=attached_files,
+                attached_audio=attached_audio,
             )
     except Exception as e:
         logger.exception("Munito AI generation failed")
@@ -202,6 +204,34 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                     )
                 except Exception as e:
                     logger.warning("Failed to send attached AI document %s: %s", fname, e)
+
+    if attached_audio:
+        for item in attached_audio[:2]:
+            raw_bytes = item.get("bytes")
+            fname = str(item.get("filename") or "track.mp3")
+            title = str(item.get("title") or "").strip() or None
+            performer = str(item.get("performer") or "").strip() or None
+            raw_dur = item.get("duration")
+            duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
+            caption = str(item.get("caption") or "").strip()
+            thumb_raw = item.get("thumbnail_bytes")
+            thumbnail = (
+                BufferedInputFile(thumb_raw, filename="cover.jpg")
+                if isinstance(thumb_raw, bytes) and thumb_raw
+                else None
+            )
+            if isinstance(raw_bytes, bytes) and raw_bytes:
+                try:
+                    await message.answer_audio(
+                        audio=BufferedInputFile(raw_bytes, filename=fname),
+                        title=title,
+                        performer=performer,
+                        duration=duration,
+                        thumbnail=thumbnail,
+                        caption=caption[:1024] if caption else None,
+                    )
+                except Exception as e:
+                    logger.warning("Failed to send attached AI audio %s: %s", fname, e)
 
 
 @ai_router.message(Command("ai", "munito", "grok", "assistant", "асистент"))

@@ -69,6 +69,7 @@ _BLOCKED_HOSTNAMES = frozenset(
         "localhost",
         "searxng",
         "telegram-bot-api",
+        "python-sandbox",
         "bot",
         "metadata.google.internal",
         "169.254.169.254",
@@ -539,3 +540,162 @@ class WebToolsService:
         if images:
             result["images"] = images
         return result
+
+    @staticmethod
+    def _resolve_audio_url_sync(
+        query: str,
+        max_duration_seconds: int = 900,
+    ) -> tuple[str | None, str | None]:
+        """Resolve a free-text song/ballad query into the best matching YouTube URL via yt-dlp."""
+        import yt_dlp
+
+        search_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "socket_timeout": 20,
+        }
+        with yt_dlp.YoutubeDL(search_opts) as ydl:
+            info = ydl.extract_info(f"ytsearch5:{query}", download=False)
+        entries = list((info or {}).get("entries") or [])
+        if not entries:
+            return None, f"No audio results found for '{query}'."
+
+        fallback_url: str | None = None
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            live_status = str(entry.get("live_status") or "").lower()
+            if entry.get("is_live") or live_status in {"is_live", "is_upcoming"}:
+                continue
+            url = str(entry.get("webpage_url") or entry.get("url") or "").strip()
+            if not url:
+                vid = str(entry.get("id") or "").strip()
+                if vid:
+                    url = f"https://www.youtube.com/watch?v={vid}"
+            elif not url.startswith(("http://", "https://")):
+                url = f"https://www.youtube.com/watch?v={url}"
+            if not url:
+                continue
+
+            dur = entry.get("duration")
+            if isinstance(dur, (int, float)) and dur > max_duration_seconds:
+                continue
+            if fallback_url is None:
+                fallback_url = url
+            # Prefer results with known reasonable duration
+            if isinstance(dur, (int, float)) and dur > 0:
+                return url, None
+
+        if fallback_url:
+            return fallback_url, None
+        return (
+            None,
+            f"Only live streams or tracks longer than {max_duration_seconds // 60} min were found for '{query}'.",
+        )
+
+    async def search_and_download_audio(
+        self,
+        query: str,
+        *,
+        max_duration_seconds: int = 900,
+        max_bytes: int = 45 * 1024 * 1024,
+        download_timeout: float = 120.0,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """
+        Find an audio track by search query (or direct URL), download it as MP3 with cover art,
+        and return `(tool_output_dict, audio_attachment_dict | None)`.
+        """
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return {"error": "Audio search query or URL cannot be empty."}, None
+
+        if cleaned.startswith(("http://", "https://")):
+            ok, reason = await validate_public_url(cleaned)
+            if not ok:
+                return {"error": f"Blocked audio URL: {reason}"}, None
+            target_url = cleaned
+        else:
+            try:
+                target_url, err = await asyncio.wait_for(
+                    asyncio.to_thread(self._resolve_audio_url_sync, cleaned, max_duration_seconds),
+                    timeout=30.0,
+                )
+            except TimeoutError:
+                return {"error": f"Audio search timed out for '{cleaned}'."}, None
+            except Exception as exc:
+                logger.warning("Audio search failed for '%s': %s", cleaned, exc)
+                return {"error": f"Audio search failed: {exc}"}, None
+            if not target_url:
+                return {"error": err or f"No audio found for '{cleaned}'."}, None
+
+        from downloader.core import MediaDownloaderCore
+        from downloader.platforms.youtube import YouTubeService
+
+        core = MediaDownloaderCore(download_dir="./downloads")
+        yt_service = YouTubeService(core)
+        audio_opts = yt_service.get_format_options("audio")
+        audio_opts["max_filesize"] = max_bytes
+
+        try:
+            downloaded = await asyncio.wait_for(
+                core.download(target_url, custom_opts=audio_opts),
+                timeout=download_timeout,
+            )
+        except TimeoutError:
+            return {"error": "Audio download timed out.", "url": target_url}, None
+        except Exception as exc:
+            logger.warning("Audio download failed for %s: %s", target_url, exc)
+            return {"error": f"Audio download failed: {exc}", "url": target_url}, None
+
+        async with downloaded:
+            if not downloaded.filepath or not downloaded.filepath.is_file():
+                return {"error": "Downloaded audio file was missing.", "url": target_url}, None
+            size = downloaded.filepath.stat().st_size
+            if size <= 0 or size > max_bytes:
+                return {
+                    "error": f"Audio file size ({size // (1024 * 1024)} MB) exceeds limit.",
+                    "url": target_url,
+                }, None
+            if downloaded.duration and downloaded.duration > max_duration_seconds:
+                return {
+                    "error": (
+                        f"Audio track is too long ({int(downloaded.duration // 60)} min; "
+                        f"max {max_duration_seconds // 60} min)."
+                    ),
+                    "url": target_url,
+                }, None
+
+            audio_bytes = await asyncio.to_thread(downloaded.filepath.read_bytes)
+            thumb_bytes: bytes | None = None
+            if downloaded.thumbnail_path and downloaded.thumbnail_path.is_file():
+                try:
+                    thumb_bytes = await asyncio.to_thread(downloaded.thumbnail_path.read_bytes)
+                except OSError:
+                    thumb_bytes = None
+
+            filename = downloaded.filepath.name
+            title = downloaded.title or filename
+            performer = downloaded.artist or ""
+            duration = int(downloaded.duration) if downloaded.duration else None
+
+        attachment: dict[str, Any] = {
+            "bytes": audio_bytes,
+            "filename": filename,
+            "title": title,
+            "performer": performer,
+            "duration": duration,
+            "thumbnail_bytes": thumb_bytes,
+            "caption": "",
+        }
+        tool_output: dict[str, Any] = {
+            "status": "attached",
+            "title": title,
+            "performer": performer,
+            "duration_seconds": duration,
+            "filename": filename,
+            "url": target_url,
+            "note": "Audio track has been downloaded and attached to be sent to the Telegram chat.",
+        }
+        return tool_output, attachment

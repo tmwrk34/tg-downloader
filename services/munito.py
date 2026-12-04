@@ -885,6 +885,7 @@ class MunitoAIService(SQLiteWALService):
         user_name: str | None = None,
         attached_images: list[dict[str, Any]] | None = None,
         attached_files: list[dict[str, Any]] | None = None,
+        attached_audio: list[dict[str, Any]] | None = None,
     ) -> None:
         """Evaluate requested tool calls (dice, memory, web search, URL fetch) and append outputs to `messages`."""
         target_chat_id = chat_id if chat_id is not None else 0
@@ -1170,6 +1171,22 @@ class MunitoAIService(SQLiteWALService):
                 tool_output = await self.sandbox_client.reset_workspace(
                     session_id=f"chat_{target_chat_id}"
                 )
+
+            elif func_name == "send_audio":
+                audio_query = str(args.get("query") or "").strip()
+                audio_caption = str(args.get("caption") or "").strip()
+                if not audio_query:
+                    tool_output = {"error": "Missing 'query' for send_audio."}
+                elif attached_audio is not None and len(attached_audio) >= 2:
+                    tool_output = {"error": "Maximum of 2 audio tracks per reply reached."}
+                else:
+                    tool_output, audio_item = await self.web_tools.search_and_download_audio(
+                        query=audio_query
+                    )
+                    if audio_item and attached_audio is not None:
+                        if audio_caption:
+                            audio_item["caption"] = audio_caption
+                        attached_audio.append(audio_item)
             else:
                 continue
 
@@ -1289,6 +1306,7 @@ class MunitoAIService(SQLiteWALService):
         user_name: str | None = None,
         attached_images: list[dict[str, Any]] | None = None,
         attached_files: list[dict[str, Any]] | None = None,
+        attached_audio: list[dict[str, Any]] | None = None,
         allow_fallback: bool | None = None,
     ) -> str:
         """
@@ -1619,6 +1637,7 @@ class MunitoAIService(SQLiteWALService):
                     user_name=user_name,
                     attached_images=attached_images,
                     attached_files=attached_files,
+                    attached_audio=attached_audio,
                 )
                 if is_stalled:
                     messages.append(

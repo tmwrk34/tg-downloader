@@ -351,6 +351,31 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_audio",
+            "description": (
+                "Search for a song, ballad, soundtrack, or audio track (via YouTube/music search query or direct URL), "
+                "download it as MP3 with cover art and metadata, and send it directly to the Telegram chat as a playable audio file. "
+                "Use whenever the user asks to find, play, download, or send a song, ballad, melody, or soundtrack (up to 2 tracks per reply, max 15 min each)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Song/ballad title, artist, keywords (e.g. 'The Witcher Toss a Coin to Your Witcher'), or a direct YouTube/SoundCloud URL.",
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Optional short caption for the audio message.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"

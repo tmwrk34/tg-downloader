@@ -223,3 +223,94 @@ async def test_fetch_url_blocks_ssrf_before_network():
         res = await svc.fetch_url("http://127.0.0.1:8080/secret")
     assert "error" in res
     tier1_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_search_and_download_audio_success_and_guards(tmp_path):
+    from downloader.models import DownloadedMedia
+
+    svc = WebToolsService()
+
+    # 1. Blocks private/SSRF URL
+    out, att = await svc.search_and_download_audio("http://python-sandbox:8090/execute")
+    assert "error" in out
+    assert att is None
+
+    # 2. Resolves text query and returns audio bytes + cover art
+    work_dir = tmp_path / "job_audio"
+    work_dir.mkdir()
+    mp3_path = work_dir / "Jaskier - Toss a Coin.mp3"
+    mp3_path.write_bytes(b"ID3fake-mp3-data")
+    thumb_path = work_dir / "cover.jpg"
+    thumb_path.write_bytes(b"\xff\xd8\xffcover")
+
+    fake_downloaded = DownloadedMedia(
+        filepath=mp3_path,
+        temp_dir=work_dir,
+        title="Toss a Coin to Your Witcher",
+        artist="Jaskier",
+        duration=192,
+        thumbnail_path=thumb_path,
+    )
+
+    with (
+        patch.object(
+            svc,
+            "_resolve_audio_url_sync",
+            return_value=("https://www.youtube.com/watch?v=dQw4w9WgXcQ", None),
+        ),
+        patch(
+            "downloader.core.MediaDownloaderCore.download",
+            new=AsyncMock(return_value=fake_downloaded),
+        ),
+    ):
+        out, att = await svc.search_and_download_audio("Toss a Coin to Your Witcher")
+
+    assert out["status"] == "attached"
+    assert out["title"] == "Toss a Coin to Your Witcher"
+    assert out["performer"] == "Jaskier"
+    assert out["duration_seconds"] == 192
+    assert att is not None
+    assert att["bytes"] == b"ID3fake-mp3-data"
+    assert att["thumbnail_bytes"] == b"\xff\xd8\xffcover"
+    assert att["filename"] == "Jaskier - Toss a Coin.mp3"
+
+
+@pytest.mark.asyncio
+async def test_munito_send_audio_tool_call():
+    from services.munito import AI_TOOLS, MunitoAIService
+
+    tool_names = [t["function"]["name"] for t in AI_TOOLS]
+    assert "send_audio" in tool_names
+
+    svc = MunitoAIService(api_key="test-key", db_path=":memory:", mem0_enabled=False)
+    attached_audio: list[dict] = []
+    messages: list[dict] = []
+    fake_out = {"status": "attached", "title": "Ballad", "filename": "ballad.mp3"}
+    fake_att = {"bytes": b"mp3", "filename": "ballad.mp3", "title": "Ballad", "caption": ""}
+
+    with patch.object(
+        svc.web_tools,
+        "search_and_download_audio",
+        new=AsyncMock(return_value=(fake_out, fake_att)),
+    ) as mock_dl:
+        await svc._execute_tool_calls(
+            tool_calls=[
+                {
+                    "id": "call_audio_1",
+                    "function": {
+                        "name": "send_audio",
+                        "arguments": '{"query": "Witcher ballad", "caption": "Тримай баладу"}',
+                    },
+                }
+            ],
+            messages=messages,
+            chat_id=-1001,
+            attached_audio=attached_audio,
+        )
+
+    mock_dl.assert_awaited_once_with(query="Witcher ballad")
+    assert len(attached_audio) == 1
+    assert attached_audio[0]["caption"] == "Тримай баладу"
+    assert messages[-1]["name"] == "send_audio"
+    svc.close()
