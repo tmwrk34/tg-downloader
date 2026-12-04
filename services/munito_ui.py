@@ -306,6 +306,7 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "generate_3d_model",
             "description": (
+                "REQUIRED for all 3D object/model/CAD generation requests. "
                 "Compile a Forma 3D modeling script (`.forma`) into a 3D file (.stl, .glb, .obj, .step, .3mf), "
                 "a 4-view studio PNG preview render, and an optional SVG blueprint. "
                 "Uses pipe syntax, e.g.: `part = box(4, 2, 0.4) | cut(cyl(0.5, 1)) | move(0, 0, 1)`. "
