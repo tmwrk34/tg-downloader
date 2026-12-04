@@ -195,7 +195,8 @@ async def test_munito_generate_reply_reasoning_fallback():
 
     with patch("aiohttp.ClientSession", return_value=mock_session):
         reply = await svc.generate_reply("Think about this")
-        assert reply == "Thought process result."
+        assert "Thought process result." not in reply
+        assert "ліміт токенів" in reply
 
 
 @pytest.mark.asyncio

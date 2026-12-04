@@ -1372,7 +1372,7 @@ class MunitoAIService(SQLiteWALService):
         payload: dict[str, Any] = {
             "model": target_model,
             "messages": messages,
-            "max_tokens": 4096,
+            "max_tokens": 8192,
             "stream": False,
             "tools": AI_TOOLS,
             "tool_choice": "auto",
@@ -1589,11 +1589,23 @@ class MunitoAIService(SQLiteWALService):
         if chat_id is not None:
             await self.record_usage(chat_id, p_tok, c_tok, t_tok)
 
-        content = message_obj.get("content") or message_obj.get("reasoning")
-        if not content or not str(content).strip():
-            reply_result = "<i>(Model returned an empty response)</i>"
+        raw_content = message_obj.get("content")
+        # Never dump raw internal chain-of-thought (`reasoning`) into Telegram chat
+        if not raw_content or not str(raw_content).strip():
+            if message_obj.get("reasoning"):
+                logger.warning(
+                    "Model %s exhausted output tokens in internal reasoning without producing content (chat_id=%s)",
+                    target_model,
+                    chat_id,
+                )
+                reply_result = (
+                    "⚠️ Модель занадто довго думала і не встигла видати фінальну відповідь "
+                    "(вичерпано ліміт токенів відповіді). Спробуй ще раз або спрости запит."
+                )
+            else:
+                reply_result = "<i>(Model returned an empty response)</i>"
         else:
-            reply_result = str(content).strip()
+            reply_result = str(raw_content).strip()
 
         if fallback_reason:
             reply_result = f"{fallback_reason}\n\n{reply_result}"
