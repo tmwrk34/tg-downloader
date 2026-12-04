@@ -21,6 +21,7 @@ from downloader import (
 from middlewares import WhitelistMiddleware
 from services.cache import MediaCache
 from services.chatter import ChatterService
+from services.dl_extras import DownloaderExtrasService
 from services.games import GamesWebServer
 from services.munito import MunitoAIService
 from services.worker import MediaWorkerLimiter
@@ -42,6 +43,7 @@ config = load_config()
 downloader_core = MediaDownloaderCore(download_dir="./downloads")
 platform_registry = PlatformServiceRegistry(downloader_core)
 media_cache = MediaCache()
+dl_extras = DownloaderExtrasService()
 chatter_service = ChatterService()
 munito_service = MunitoAIService(
     api_key=config.munito_api_key,
@@ -169,7 +171,9 @@ async def main() -> None:
     await games_web_server.start()
     from utils.maintenance import maintenance_loop
 
-    maintenance_task = asyncio.create_task(maintenance_loop(media_cache))
+    maintenance_task = asyncio.create_task(
+        maintenance_loop(media_cache, bot_instance=bot, dl_extras=dl_extras)
+    )
     try:
         await dp.start_polling(bot)
     finally:

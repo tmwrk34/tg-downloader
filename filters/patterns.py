@@ -10,6 +10,18 @@ class Platform(StrEnum):
     INSTAGRAM = "instagram"
     YOUTUBE = "youtube"
     PINTEREST = "pinterest"
+    TWITTER = "twitter"
+    REDDIT = "reddit"
+    THREADS = "threads"
+    BLUESKY = "bluesky"
+    SOUNDCLOUD = "soundcloud"
+    BANDCAMP = "bandcamp"
+    TWITCH = "twitch"
+    STREAMABLE = "streamable"
+    IMGUR = "imgur"
+    COUB = "coub"
+    VIMEO = "vimeo"
+    FACEBOOK = "facebook"
 
 
 # Compiled regular expressions for supported media platforms.
@@ -21,7 +33,7 @@ MEDIA_PATTERNS: dict[Platform, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     Platform.INSTAGRAM: re.compile(
-        r"https?://(?:www\.)?(?:instagram\.com|instagr\.am)/(?:p|reel|reels|tv|stories/[a-zA-Z0-9_.-]+|share/(?:reel|p))/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        r"https?://(?:www\.)?(?:instagram\.com|instagr\.am)/(?:p|reel|reels|tv|stories/highlights|stories/[a-zA-Z0-9_.-]+|share/(?:reel|p))/[a-zA-Z0-9_-]+[^\s<>\"']*",
         re.IGNORECASE,
     ),
     Platform.YOUTUBE: re.compile(
@@ -32,6 +44,59 @@ MEDIA_PATTERNS: dict[Platform, re.Pattern[str]] = {
     Platform.PINTEREST: re.compile(
         r"https?://(?:(?:www|[a-z]{2})\.)?pinterest\.(?:com|co\.[a-z]{2}|[a-z]{2})/pin/(?:[\w-]+--)?\d+[^\s<>\"']*"
         r"|https?://(?:www\.)?pin\.it/[a-zA-Z0-9]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.TWITTER: re.compile(
+        r"https?://(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)/[a-zA-Z0-9_]+/status/\d+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.REDDIT: re.compile(
+        r"https?://(?:(?:www|old|new|m)\.)?reddit\.com/r/[a-zA-Z0-9_]+/(?:comments|s)/[a-zA-Z0-9_-]+[^\s<>\"']*"
+        r"|https?://(?:v\.)?redd\.it/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.THREADS: re.compile(
+        r"https?://(?:www\.)?threads\.(?:net|com)/@[a-zA-Z0-9_.-]+/post/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.BLUESKY: re.compile(
+        r"https?://(?:www\.)?bsky\.app/profile/[a-zA-Z0-9_.:-]+/post/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.SOUNDCLOUD: re.compile(
+        r"https?://(?:(?:www|m)\.)?soundcloud\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+[^\s<>\"']*"
+        r"|https?://on\.soundcloud\.com/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.BANDCAMP: re.compile(
+        r"https?://[a-zA-Z0-9_-]+\.bandcamp\.com/track/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.TWITCH: re.compile(
+        r"https?://clips\.twitch\.tv/[a-zA-Z0-9_-]+[^\s<>\"']*"
+        r"|https?://(?:www\.)?twitch\.tv/[a-zA-Z0-9_]+/clip/[a-zA-Z0-9_-]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.STREAMABLE: re.compile(
+        r"https?://(?:www\.)?streamable\.com/[a-zA-Z0-9]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.IMGUR: re.compile(
+        r"https?://(?:www\.|m\.)?imgur\.com/(?:gallery|a|t/[a-zA-Z0-9_-]+)/[a-zA-Z0-9_-]+[^\s<>\"']*"
+        r"|https?://i\.imgur\.com/[a-zA-Z0-9]+\.(?:mp4|gifv|gif|jpg|jpeg|png|webp)[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.COUB: re.compile(
+        r"https?://(?:www\.)?coub\.com/view/[a-zA-Z0-9]+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.VIMEO: re.compile(
+        r"https?://(?:www\.)?vimeo\.com/\d+[^\s<>\"']*",
+        re.IGNORECASE,
+    ),
+    Platform.FACEBOOK: re.compile(
+        r"https?://(?:(?:www|m|web)\.)?facebook\.com/(?:reel|reels|watch/?\?v=|share/[rv])/[a-zA-Z0-9_.-]+[^\s<>\"']*"
+        r"|https?://fb\.watch/[a-zA-Z0-9_-]+[^\s<>\"']*",
         re.IGNORECASE,
     ),
 }

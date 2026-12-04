@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -115,24 +117,91 @@ async def run_maintenance_cycle(
     return expired_rows, deleted_files, freed_bytes
 
 
+async def maybe_update_yt_dlp() -> bool:
+    """
+    Perform a safe background `yt-dlp` upgrade if `YT_DLP_AUTO_UPDATE` is enabled (default true).
+    Uses `uv pip install --upgrade yt-dlp` when `uv` is available, falling back to `pip`.
+    """
+    enabled = (os.getenv("YT_DLP_AUTO_UPDATE") or "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if not enabled:
+        return False
+
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp"]
+    else:
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", "yt-dlp"]
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        if proc.returncode == 0:
+            logger.info("Nightly yt-dlp auto-update completed cleanly.")
+            return True
+        err = stderr.decode("utf-8", errors="replace").strip()
+        logger.debug("Nightly yt-dlp update skipped/failed (rc=%s): %s", proc.returncode, err[:200])
+        return False
+    except Exception as exc:
+        logger.debug("Nightly yt-dlp update error: %s", exc)
+        return False
+
+
 async def maintenance_loop(
     media_cache: Any,
     *,
-    interval_seconds: float = 6 * 3600.0,
+    bot_instance: Any = None,
+    dl_extras: Any = None,
+    interval_seconds: float = 2 * 3600.0,
     initial_delay_seconds: float = 30.0,
     bot_api_dir: str | Path = "/var/lib/telegram-bot-api",
     max_age_hours: float = 24.0,
 ) -> None:
-    """Periodic background loop for database and Bot API disk hygiene."""
+    """
+    Periodic background maintenance loop:
+    - Every tick (~2h): polls YouTube/TikTok subscriptions.
+    - Every 6h: prunes expired MediaCache rows & stale local Bot API files.
+    - Every 24h: runs nightly `yt-dlp` auto-update.
+    """
+    last_cleanup_ts = 0.0
+    last_ytdlp_ts = time.monotonic()  # wait 24h after startup before first auto-update
     try:
         if initial_delay_seconds > 0:
             await asyncio.sleep(initial_delay_seconds)
         while True:
-            await run_maintenance_cycle(
-                media_cache,
-                bot_api_dir=bot_api_dir,
-                max_age_hours=max_age_hours,
-            )
+            now = time.monotonic()
+
+            # 1. Cache & Bot API disk hygiene (on startup + every 6 hours)
+            if (now - last_cleanup_ts) >= 6 * 3600.0:
+                await run_maintenance_cycle(
+                    media_cache,
+                    bot_api_dir=bot_api_dir,
+                    max_age_hours=max_age_hours,
+                )
+                last_cleanup_ts = now
+
+            # 2. YouTube / TikTok author subscriptions poll
+            if bot_instance is not None and dl_extras is not None:
+                try:
+                    from services.subscriptions import poll_subscriptions_once
+
+                    await poll_subscriptions_once(bot_instance, dl_extras)
+                except Exception as exc:
+                    logger.debug("Subscription polling cycle failed: %s", exc)
+
+            # 3. Nightly yt-dlp auto-update (every 24 hours)
+            if (now - last_ytdlp_ts) >= 24 * 3600.0:
+                await maybe_update_yt_dlp()
+                last_ytdlp_ts = now
+
             await asyncio.sleep(interval_seconds)
     except asyncio.CancelledError:
         return

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import html
 import logging
 import time
 from typing import Any
@@ -385,8 +387,78 @@ async def send_downloaded_media(
                     "height": height_px,
                 },
             )
+            if isinstance(vid.file_id, str) and hasattr(sent_video, "edit_reply_markup"):
+                with contextlib.suppress(Exception):
+                    from handlers.downloader_extras import build_media_action_keyboard
+                    from services.dl_extras import register_media_action
+
+                    action_token = register_media_action(
+                        file_id=vid.file_id,
+                        url=downloaded.source_url or "",
+                        platform=(cache_key.split(":", 1)[0] if cache_key else ""),
+                        title=downloaded.title or "",
+                    )
+                    await sent_video.edit_reply_markup(
+                        reply_markup=build_media_action_keyboard(action_token)
+                    )
 
     return True
+
+
+async def _check_repeat_guard(message: Message, cache_key: str | None) -> None:
+    """If Repeat Guard is enabled and this URL was already shared in this chat, post a gentle repost notice."""
+    if not cache_key:
+        return
+    try:
+        dl_extras = getattr(bot, "dl_extras", None)
+        if dl_extras is None:
+            return
+        cfg = await dl_extras.get_settings(message.chat.id)
+        if not cfg.repeat_guard:
+            return
+        prev = await dl_extras.find_previous_share(message.chat.id, cache_key)
+        if prev is None:
+            return
+        from services.dl_extras import format_time_ago_uk
+
+        ago = format_time_ago_uk(prev.created_at)
+        await safe_reply(
+            message,
+            f"🔁 <i>Баян! Це вже скидав <b>{html.escape(prev.user_name)}</b> {ago}.</i>",
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+
+
+async def _post_download_hooks(
+    message: Message,
+    cache_key: str | None,
+    platform: str,
+    title: str = "",
+) -> None:
+    """Record download stats and apply Quiet Mode (auto-delete original link message)."""
+    try:
+        dl_extras = getattr(bot, "dl_extras", None)
+        if dl_extras is None:
+            return
+        if cache_key:
+            user_id = message.from_user.id if message.from_user else None
+            user_name = message.from_user.first_name if message.from_user else "User"
+            await dl_extras.record_download(
+                chat_id=message.chat.id,
+                cache_key=cache_key,
+                platform=platform,
+                user_id=user_id,
+                user_name=user_name,
+                title=title,
+            )
+        cfg = await dl_extras.get_settings(message.chat.id)
+        if cfg.quiet_mode:
+            with contextlib.suppress(Exception):
+                await message.delete()
+    except Exception:
+        pass
 
 
 @downloader_router.message(MediaUrlFilter())
@@ -410,12 +482,14 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
     cache_key: str | None = None
     if not is_yt_long:
         cache_key = await get_canonical_cache_key(url, platform=platform)
+        await _check_repeat_guard(message, cache_key)
         cached = await bot.media_cache.get(cache_key)
         if cached:
             try:
                 sent = await bot.send_cached_media(message, cached)
                 if sent:
                     logger.info("Cache HIT: Delivered %s (%s)", platform, cache_key)
+                    await _post_download_hooks(message, cache_key, platform, cached.caption)
                     return
             except TelegramAPIError as e:
                 logger.warning(
@@ -513,6 +587,16 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
                                 callback_data=f"yt:audio:{video_id}",
                             ),
                         ],
+                        [
+                            InlineKeyboardButton(
+                                text="📝 Субтитри (.srt)",
+                                callback_data=f"yt:subs:{video_id}",
+                            ),
+                            InlineKeyboardButton(
+                                text="🧠 Переказ (AI)",
+                                callback_data=f"yt:sum:{video_id}",
+                            ),
+                        ],
                     ]
                 )
                 await status_msg.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
@@ -580,6 +664,9 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
                     if sent:
                         await status_msg.delete()
                         await set_message_reaction(message, None)
+                        await _post_download_hooks(
+                            message, cache_key, platform, downloaded.title or ""
+                        )
                     else:
                         await set_message_reaction(message, "❌")
         except TimeoutError:
@@ -606,6 +693,12 @@ async def youtube_callback_handler(callback: CallbackQuery) -> None:
         return
 
     _, quality, video_id = parts
+    if quality in ("subs", "sum"):
+        from handlers.downloader_extras import handle_youtube_subs_or_summary_callback
+
+        await handle_youtube_subs_or_summary_callback(callback, quality, video_id)
+        return
+
     cache_key = f"youtube:{video_id}:{quality}"
     cached = await bot.media_cache.get(cache_key)
     if cached:

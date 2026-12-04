@@ -10,6 +10,7 @@ from handlers.base import base_router
 from handlers.chatter import chatter_router
 from handlers.dice import dice_router
 from handlers.downloader import downloader_router
+from handlers.downloader_extras import downloader_extras_router
 from handlers.games import games_router
 from handlers.quote import quote_router
 
@@ -30,6 +31,7 @@ router.include_routers(
     dice_router,
     games_router,
     chatter_router,
+    downloader_extras_router,
     downloader_router,
     memory_router,
     prompt_router,

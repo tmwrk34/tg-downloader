@@ -13,6 +13,9 @@ from aiogram.types import (
     InlineQuery,
     InlineQueryResult,
     InlineQueryResultArticle,
+    InlineQueryResultCachedAudio,
+    InlineQueryResultCachedPhoto,
+    InlineQueryResultCachedVideo,
     InlineQueryResultGif,
     InlineQueryResultPhoto,
     InputTextMessageContent,
@@ -257,6 +260,54 @@ async def inline_dice_handler(inline_query: InlineQuery) -> None:
     )
 
     results: list[InlineQueryResult] = []
+
+    # 1. Inline URL lookup (`@bot https://...`) — instant delivery from MediaCache file_id
+    if query.lower().startswith(("http://", "https://")):
+        from services.cache import get_canonical_cache_key
+
+        cache_key = await get_canonical_cache_key(query)
+        cached = await bot.media_cache.get(cache_key) if cache_key else None
+        if cached and cached.file_id:
+            title = (cached.caption or "Cached Media")[:80]
+            res_id = f"cached_{uuid.uuid4().hex[:8]}"
+            if cached.media_type == "video":
+                results = [
+                    InlineQueryResultCachedVideo(
+                        id=res_id,
+                        video_file_id=cached.file_id,
+                        title=title,
+                        caption=cached.caption or None,
+                    )
+                ]
+            elif cached.media_type == "photo":
+                results = [
+                    InlineQueryResultCachedPhoto(
+                        id=res_id,
+                        photo_file_id=cached.file_id,
+                        title=title,
+                        caption=cached.caption or None,
+                    )
+                ]
+            elif cached.media_type == "audio":
+                results = [
+                    InlineQueryResultCachedAudio(
+                        id=res_id,
+                        audio_file_id=cached.file_id,
+                        caption=cached.caption or None,
+                    )
+                ]
+        if not results:
+            results = [
+                InlineQueryResultArticle(
+                    id="url_not_cached",
+                    title="📥 Медіа ще не в кеші",
+                    description="Спочатку скинь це посилання в чат, щоб бот його закешував.",
+                    input_message_content=InputTextMessageContent(message_text=query),
+                )
+            ]
+        await inline_query.answer(results=results, cache_time=10, is_personal=True)
+        return
+
     media_mode, media_term = _parse_inline_media_query(query)
 
     if media_mode is not None:

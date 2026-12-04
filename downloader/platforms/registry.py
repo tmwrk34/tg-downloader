@@ -2,10 +2,16 @@ from collections.abc import Iterable
 
 from downloader.core import MediaDownloaderCore
 from downloader.platforms.base import BasePlatformService
+from downloader.platforms.generic import (
+    AudioPlatformService,
+    GenericVideoPlatformService,
+    RedditService,
+)
 from downloader.platforms.instagram import InstagramService
 from downloader.platforms.pinterest import PinterestService
 from downloader.platforms.tiktok import TikTokService
 from downloader.platforms.youtube import YouTubeService
+from filters.patterns import Platform
 
 
 class PlatformServiceRegistry:
@@ -46,6 +52,21 @@ class PlatformServiceRegistry:
         self.register(InstagramService(self.core))
         self.register(YouTubeService(self.core))
         self.register(PinterestService(self.core))
+        self.register(RedditService(self.core))
+        for video_platform in (
+            Platform.TWITTER,
+            Platform.THREADS,
+            Platform.BLUESKY,
+            Platform.TWITCH,
+            Platform.STREAMABLE,
+            Platform.IMGUR,
+            Platform.COUB,
+            Platform.VIMEO,
+            Platform.FACEBOOK,
+        ):
+            self.register(GenericVideoPlatformService(self.core, video_platform))
+        for audio_platform in (Platform.SOUNDCLOUD, Platform.BANDCAMP):
+            self.register(AudioPlatformService(self.core, audio_platform))
 
     def all_services(self) -> list[BasePlatformService]:
         """List all registered service adapters."""
