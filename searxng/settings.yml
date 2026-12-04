@@ -1,0 +1,13 @@
+use_default_settings: true
+
+server:
+  secret_key: "bard-taverna-local-searxng-key-change-if-public"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json

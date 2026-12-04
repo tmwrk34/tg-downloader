@@ -106,8 +106,9 @@ def test_default_system_prompt_identity_and_language():
     assert "Ukrainian by default" not in DEFAULT_SYSTEM_PROMPT
     assert "Bard" in DEFAULT_SYSTEM_PROMPT
     assert "@bard_taverna_bot" in DEFAULT_SYSTEM_PROMPT
-    assert "Media Downloader" in DEFAULT_SYSTEM_PROMPT
-    assert "Tabletop Dice Roller" in DEFAULT_SYSTEM_PROMPT
+    assert "media downloader" in DEFAULT_SYSTEM_PROMPT.lower()
+    assert "web_search" in DEFAULT_SYSTEM_PROMPT
+    assert "fetch_url" in DEFAULT_SYSTEM_PROMPT
     assert "roll_dice" in DEFAULT_SYSTEM_PROMPT
     assert "Always respond in the exact same language" in DEFAULT_SYSTEM_PROMPT
     assert "Russian" in DEFAULT_SYSTEM_PROMPT

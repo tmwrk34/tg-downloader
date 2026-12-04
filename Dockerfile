@@ -19,6 +19,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
+    MEM0_DIR=/app/data/mem0 \
+    MEM0_TELEMETRY=false \
     PATH="/app/.venv/bin:$PATH"
 
 # Copy dependency specifications first to leverage Docker layer caching
@@ -32,7 +34,7 @@ COPY . .
 
 # Create non-root user and data directories for runtime security
 RUN useradd -m -u 1000 appuser && \
-    mkdir -p /app/downloads /app/data && \
+    mkdir -p /app/downloads /app/data/mem0 /app/data/qdrant && \
     chown -R appuser:appuser /app
 
 USER appuser

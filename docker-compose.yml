@@ -14,11 +14,28 @@ services:
       - bot_api_data:/var/lib/telegram-bot-api:ro
     depends_on:
       - telegram-bot-api
+      - searxng
+    environment:
+      - SEARXNG_URL=${SEARXNG_URL:-http://searxng:8080}
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080/
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   telegram-bot-api:
     image: aiogram/telegram-bot-api:latest

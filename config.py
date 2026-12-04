@@ -19,6 +19,9 @@ class AppConfig:
     munito_model: str = "deepseek-ai/deepseek-v4.1-flash-1017"
     munito_base_url: str = "https://api.munito.ai/inference/v1"
     munito_system_prompt: str | None = None
+    searxng_url: str = "http://searxng:8080"
+    mem0_enabled: bool = True
+    mem0_qdrant_path: str = "./data/qdrant"
     webapp_port: int = 8080
     webapp_public_url: str | None = None
 
@@ -119,6 +122,10 @@ def load_config() -> AppConfig:
         if munito_system_prompt and munito_system_prompt.strip()
         else None
     )
+    searxng_url = os.getenv("SEARXNG_URL", "http://searxng:8080").strip() or "http://searxng:8080"
+    mem0_enabled_raw = os.getenv("MEM0_ENABLED", "true").strip().lower()
+    mem0_enabled = mem0_enabled_raw not in {"0", "false", "no", "off"}
+    mem0_qdrant_path = os.getenv("MEM0_QDRANT_PATH", "./data/qdrant").strip() or "./data/qdrant"
 
     webapp_port = _parse_positive_int("WEBAPP_PORT", 8080)
     webapp_public_url = os.getenv("WEBAPP_PUBLIC_URL")
@@ -138,6 +145,9 @@ def load_config() -> AppConfig:
         munito_model=munito_model,
         munito_base_url=munito_base_url,
         munito_system_prompt=munito_system_prompt,
+        searxng_url=searxng_url,
+        mem0_enabled=mem0_enabled,
+        mem0_qdrant_path=mem0_qdrant_path,
         webapp_port=webapp_port,
         webapp_public_url=webapp_public_url,
     )

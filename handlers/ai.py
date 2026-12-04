@@ -765,6 +765,12 @@ async def chatter_message_listener(message: Message, active_bot: Bot | None = No
                         user_id=sender_id,
                         content=rec_text,
                     )
+                bot.munito_service.observe_passive_message(
+                    chat_id=message.chat.id,
+                    user_name=sender_name,
+                    content=rec_text,
+                    user_id=sender_id,
+                )
         except Exception as e:
             logger.debug("Failed to passively ingest message into AI memory/style: %s", e)
 

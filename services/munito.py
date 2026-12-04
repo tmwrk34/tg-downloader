@@ -20,6 +20,7 @@ import aiohttp
 
 from services.db_base import SQLiteWALService, resolve_db_path
 from services.dice import DiceParser
+from services.mem0_memory import LocalMem0Service
 from services.memory import (
     HybridMemoryManager,
     MemoryEntry,
@@ -54,6 +55,8 @@ from services.prompt import (
     reset_system_prompt,
     save_system_prompt,
 )
+from services.style_profiler import ChatStyleProfile, StyleProfilerService
+from services.web_tools import DEFAULT_SEARXNG_URL, WebToolsService
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +77,10 @@ class MunitoAIService(SQLiteWALService):
         system_prompt: str | None = None,
         timeout_seconds: float = 180.0,
         db_path: str | Path | None = None,
+        searxng_url: str | None = None,
+        mem0_enabled: bool | None = None,
+        mem0_qdrant_path: str | Path = "./data/qdrant",
+        mem0_dir: str | Path = "./data/mem0",
     ) -> None:
         self.api_key = api_key
         self.default_model = model
@@ -91,6 +98,24 @@ class MunitoAIService(SQLiteWALService):
             conn=self._conn,
             lock=self._lock,
             db_path=resolved,
+        )
+        self.web_tools = WebToolsService(searxng_url=searxng_url or DEFAULT_SEARXNG_URL)
+        self.style_profiler = StyleProfilerService(
+            conn=self._conn,
+            lock=self._lock,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            model=self.default_model,
+        )
+        # Auto-disable on-disk Mem0 during in-memory unit tests unless explicitly requested
+        use_mem0 = (resolved != ":memory:") if mem0_enabled is None else bool(mem0_enabled)
+        self.mem0_service = LocalMem0Service(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            model=self.default_model,
+            qdrant_path=mem0_qdrant_path,
+            mem0_dir=mem0_dir,
+            enabled=use_mem0,
         )
 
         self._config_cache: dict[int, AIChatConfig] = {}
@@ -565,7 +590,35 @@ class MunitoAIService(SQLiteWALService):
         return await asyncio.to_thread(self.memory_manager.get_stats, chat_id)
 
     async def clear_long_term_memory(self, chat_id: int) -> int:
-        return await asyncio.to_thread(self.memory_manager.clear_long_term_memory, chat_id)
+        deleted = await asyncio.to_thread(self.memory_manager.clear_long_term_memory, chat_id)
+        await self.mem0_service.clear_chat(chat_id)
+        await asyncio.to_thread(self.style_profiler.clear_profile, chat_id)
+        return deleted
+
+    def observe_passive_message(
+        self,
+        chat_id: int,
+        user_name: str,
+        content: str,
+        user_id: int | None = None,
+    ) -> None:
+        """Feed a passive group chat message into Style Profiler and Mem0 batch buffer."""
+        self.style_profiler.observe_message(
+            chat_id=chat_id,
+            user_name=user_name,
+            text=content,
+            is_bot=False,
+        )
+        if is_meaningful_message(content):
+            self.mem0_service.buffer_passive_message(
+                chat_id=chat_id,
+                user_id=user_id,
+                user_name=user_name,
+                content=content,
+            )
+
+    async def get_style_profile(self, chat_id: int) -> ChatStyleProfile | None:
+        return await asyncio.to_thread(self.style_profiler.get_profile, chat_id)
 
     async def flush_episode_buffer(self, chat_id: int) -> MemoryEntry | None:
         return await asyncio.to_thread(self.memory_manager.flush_episode_buffer, chat_id)
@@ -676,7 +729,7 @@ class MunitoAIService(SQLiteWALService):
             logger.error("Munito AI network connection error: %s", err)
             raise RuntimeError(f"Failed to connect to Munito AI: {err}") from err
 
-    def _execute_tool_calls(
+    async def _execute_tool_calls(
         self,
         tool_calls: list[dict[str, Any]],
         messages: list[dict[str, Any]],
@@ -684,7 +737,7 @@ class MunitoAIService(SQLiteWALService):
         user_id: int | None = None,
         user_name: str | None = None,
     ) -> None:
-        """Evaluate requested tool calls (`roll_dice` and agentic memory tools) and append outputs to `messages`."""
+        """Evaluate requested tool calls (dice, memory, web search, URL fetch) and append outputs to `messages`."""
         target_chat_id = chat_id if chat_id is not None else 0
 
         for tc in tool_calls:
@@ -859,6 +912,12 @@ class MunitoAIService(SQLiteWALService):
                     query_text=query,
                     limit=3,
                 )
+                mem0_hits = await self.mem0_service.search_memories(
+                    chat_id=target_chat_id,
+                    query=query,
+                    user_id=user_id,
+                    limit=5,
+                )
                 tool_output = {
                     "query": query,
                     "memories": [
@@ -870,10 +929,24 @@ class MunitoAIService(SQLiteWALService):
                         }
                         for m in results
                     ],
+                    "mem0_memories": mem0_hits,
                     "dossiers": [
                         {"user_name": d.display_name, "traits": d.traits} for d in dossiers
                     ],
                 }
+
+            elif func_name == "web_search":
+                query = str(args.get("query") or "").strip()
+                raw_max = args.get("max_results", 5)
+                try:
+                    max_res = int(raw_max)
+                except (TypeError, ValueError):
+                    max_res = 5
+                tool_output = await self.web_tools.web_search(query=query, max_results=max_res)
+
+            elif func_name == "fetch_url":
+                target_url = str(args.get("url") or "").strip()
+                tool_output = await self.web_tools.fetch_url(url=target_url)
             else:
                 continue
 
@@ -945,8 +1018,19 @@ class MunitoAIService(SQLiteWALService):
                 user_id,
                 user_name,
             )
-            if memory_block and messages and messages[0].get("role") == "system":
-                messages[0]["content"] += f"\n\n{memory_block}"
+            style_block = await asyncio.to_thread(
+                self.style_profiler.build_style_context_block,
+                chat_id,
+            )
+            mem0_block = await self.mem0_service.build_memory_block(
+                chat_id=chat_id,
+                query=full_text_prompt,
+                user_id=user_id,
+                user_name=user_name,
+            )
+            extra_blocks = [b for b in (style_block, mem0_block, memory_block) if b]
+            if extra_blocks and messages and messages[0].get("role") == "system":
+                messages[0]["content"] += "\n\n" + "\n\n".join(extra_blocks)
 
         user_display_prompt = (
             f"[{user_name}]: {full_text_prompt}" if user_name else full_text_prompt
@@ -1033,14 +1117,18 @@ class MunitoAIService(SQLiteWALService):
             message_obj = choices[0].get("message") or {}
             tool_calls = message_obj.get("tool_calls") or []
 
-            if tool_calls:
+            max_tool_rounds = 3
+            for round_idx in range(max_tool_rounds):
+                if not tool_calls:
+                    break
                 logger.info(
-                    "Munito AI invoked %d tool call(s) (chat_id=%s)",
+                    "Munito AI invoked %d tool call(s) (round=%d, chat_id=%s)",
                     len(tool_calls),
+                    round_idx + 1,
                     chat_id,
                 )
                 messages.append(message_obj)
-                self._execute_tool_calls(
+                await self._execute_tool_calls(
                     tool_calls,
                     messages,
                     chat_id=chat_id,
@@ -1050,8 +1138,9 @@ class MunitoAIService(SQLiteWALService):
 
                 followup_payload = dict(payload)
                 followup_payload["messages"] = messages
-                followup_payload.pop("tools", None)
-                followup_payload.pop("tool_choice", None)
+                if round_idx == max_tool_rounds - 1:
+                    followup_payload.pop("tools", None)
+                    followup_payload.pop("tool_choice", None)
 
                 data2, (p2, c2, t2) = await self._send_completion_request(
                     session=session,
@@ -1068,8 +1157,10 @@ class MunitoAIService(SQLiteWALService):
                 t_tok += t2
 
                 choices2 = data2.get("choices") or []
-                if choices2:
-                    message_obj = choices2[0].get("message") or {}
+                if not choices2:
+                    break
+                message_obj = choices2[0].get("message") or {}
+                tool_calls = message_obj.get("tool_calls") or []
 
         if chat_id is not None:
             await self.record_usage(chat_id, p_tok, c_tok, t_tok)
@@ -1099,6 +1190,13 @@ class MunitoAIService(SQLiteWALService):
                 user_id=None,
                 user_name="Bard-Bot",
                 has_image=False,
+            )
+            self.mem0_service.schedule_exchange_extraction(
+                chat_id=chat_id,
+                user_id=user_id,
+                user_name=user_name,
+                user_text=hist_user_text,
+                assistant_text=reply_result,
             )
 
         return reply_result

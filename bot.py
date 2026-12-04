@@ -48,6 +48,9 @@ munito_service = MunitoAIService(
     model=config.munito_model,
     base_url=config.munito_base_url,
     system_prompt=config.munito_system_prompt,
+    searxng_url=config.searxng_url,
+    mem0_enabled=config.mem0_enabled,
+    mem0_qdrant_path=config.mem0_qdrant_path,
 )
 worker_limiter = MediaWorkerLimiter(
     max_concurrent_downloads=config.max_concurrent_downloads,

@@ -25,7 +25,8 @@ def test_factory_system_prompt_file_exists():
     assert DEFAULT_BASE_PROMPT_PATH.is_file()
     content = DEFAULT_BASE_PROMPT_PATH.read_text(encoding="utf-8")
     assert "You are Bard" in content
-    assert "80/20 Rule" in content
+    assert "<chat_style_profile>" in content
+    assert "web_search" in content
     assert "roll_dice" in content
     assert DEFAULT_SYSTEM_PROMPT == content.strip()
 
