@@ -230,6 +230,7 @@ class WebToolsService:
             "q": q,
             "format": "json",
             "categories": categories or "general",
+            "safesearch": "0",
         }
         if language and language != "auto":
             params["language"] = language
@@ -325,6 +326,7 @@ class WebToolsService:
             "q": q,
             "format": "json",
             "categories": "images",
+            "safesearch": "0",
         }
         search_endpoint = f"{self.searxng_url}/search"
         timeout = aiohttp.ClientTimeout(total=self.search_timeout)
