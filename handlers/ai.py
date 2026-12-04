@@ -734,6 +734,7 @@ async def ai_callback_handler(callback: CallbackQuery) -> None:
     elif action == "model":
         next_m = get_next_model(cfg.model)
         cfg = await bot.munito_service.update_chat_config(target_chat_id, model=next_m)
+        bot.munito_service._model_cooldowns.pop(next_m, None)
         await callback.answer(f"Model: {next_m.split('/')[-1]}")
     elif action == "effort":
         next_eff = get_next_reasoning_effort(cfg.reasoning_effort)

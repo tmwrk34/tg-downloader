@@ -67,6 +67,14 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS_HARD_CAP = 60
 DEFAULT_MAX_TOOL_ROUNDS = 60
 
+VISION_CAPABLE_MODELS = frozenset(
+    {
+        "deepseek-ai/deepseek-v4.1-flash-1017",
+        "qwen/qwen3.8-27b",
+        "google/gemma-4-12b",
+    }
+)
+
 _RESET_UTC_RE = re.compile(r"resets?\s+at\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s*UTC", re.IGNORECASE)
 
 
@@ -806,9 +814,15 @@ class MunitoAIService(SQLiteWALService):
                             model=target_model,
                         )
                     if resp.status >= 400:
-                        err_body = await resp.text()
+                        err_body = ""
+                        try:
+                            raw_err = await resp.text()
+                            err_body = raw_err if isinstance(raw_err, str) else ""
+                        except Exception:
+                            err_body = ""
                         logger.error("Munito AI error HTTP %d: %s", resp.status, err_body)
-                        raise RuntimeError(f"Munito AI service error (HTTP {resp.status}).")
+                        detail = f" — {err_body[:180].strip()}" if err_body.strip() else ""
+                        raise RuntimeError(f"Munito AI service error (HTTP {resp.status}){detail}.")
 
                     data = await resp.json()
                     elapsed = asyncio.get_event_loop().time() - start_time
@@ -1428,8 +1442,11 @@ class MunitoAIService(SQLiteWALService):
         all_candidates = [target_model]
         if use_fallback:
             for m in AVAILABLE_MODELS:
-                if m not in all_candidates:
-                    all_candidates.append(m)
+                if m in all_candidates:
+                    continue
+                if image_bytes and m not in VISION_CAPABLE_MODELS:
+                    continue
+                all_candidates.append(m)
 
         # Skip models currently in cooldown (unless all models are cooled down)
         active_candidates = (
@@ -1523,6 +1540,7 @@ class MunitoAIService(SQLiteWALService):
                 not tool_calls
                 and not (message_obj.get("content") or "").strip()
                 and message_obj.get("reasoning")
+                and "qwen" in target_model.lower()
                 and "PYTEST_CURRENT_TEST" not in os.environ
             ):
                 logger.warning(
