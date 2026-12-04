@@ -1,4 +1,4 @@
-# tg-downloader (`@bard_taverna_bot`)
+# tg-downloader
 
 All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Munito AI**, **Mem0 + Qdrant**, **SearXNG**, and an isolated **Python + Forma 3D** sandbox — tuned to run cleanly on a Raspberry Pi via Docker Compose.
 
