@@ -75,6 +75,13 @@ TTS_VOICES: tuple[TTSVoice, ...] = (
         sample_text="Привіт! Я Ava, м'який мультимовний голос. Якщо подобається, як я звучу — обирай мене!",
     ),
     TTSVoice(
+        voice_id="en-AU-WilliamMultilingualNeural",
+        name="🗣 Уільям (RU/Multi)",
+        lang="Русский / Multi",
+        gender="чоловічий",
+        sample_text="Привет! Я Уильям, мужской мультимовный голос — чисто говорю по-русски и по-украински. Если заходит — жми Принять!",
+    ),
+    TTSVoice(
         voice_id="ru-RU-SvetlanaNeural",
         name="🗣 Світлана",
         lang="Русский",

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
 from services.livliv_rig import (
     VALID_EMOTIONS,
@@ -291,20 +291,20 @@ def _render_circle_sync(
 
                 frame = animator.render_frame(i, loud=loud, onset=onset, zcr=zcr)
 
-                # Subtle audio-reactive ring around the circle perimeter
-                if loud > 0.10:
-                    draw = ImageDraw.Draw(frame)
-                    intensity = min(1.0, loud * 1.15)
-                    ring_color = (
-                        int(r_col * intensity),
-                        int(g_col * intensity),
-                        int(b_col * intensity),
-                    )
-                    width = 3 + int(round(intensity * 4))
+                # Subtle alpha-blended audio-reactive glow ring around the circle perimeter
+                if loud > 0.12:
+                    intensity = min(1.0, loud * 1.1)
+                    ring_overlay = Image.new("RGBA", (CIRCLE_SIZE, CIRCLE_SIZE), (0, 0, 0, 0))
+                    draw = ImageDraw.Draw(ring_overlay)
+                    alpha = int(round(195 * intensity))
+                    width = 3 + int(round(intensity * 3))
                     draw.ellipse(
                         (2, 2, CIRCLE_SIZE - 3, CIRCLE_SIZE - 3),
-                        outline=ring_color,
+                        outline=(r_col, g_col, b_col, alpha),
                         width=width,
+                    )
+                    frame = Image.alpha_composite(frame.convert("RGBA"), ring_overlay).convert(
+                        "RGB"
                     )
 
                 proc.stdin.write(frame.tobytes())
