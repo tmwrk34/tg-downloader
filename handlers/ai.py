@@ -99,6 +99,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     user_name = message.from_user.first_name if message.from_user else None
 
     attached_images: list[dict[str, object]] = []
+    attached_files: list[dict[str, object]] = []
     try:
         async with keep_typing(active_bot, chat_id, action="typing"):
             reply_text = await bot.munito_service.generate_reply(
@@ -110,6 +111,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 user_id=user_id,
                 user_name=user_name,
                 attached_images=attached_images,
+                attached_files=attached_files,
             )
     except Exception as e:
         logger.exception("Munito AI generation failed")
@@ -172,6 +174,18 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 await message.answer_media_group(media=media)
             except Exception as e:
                 logger.warning("Failed to send attached AI media group: %s", e)
+
+    if attached_files:
+        for item in attached_files[:4]:
+            raw_bytes = item.get("bytes")
+            fname = str(item.get("filename") or "model.stl")
+            if isinstance(raw_bytes, bytes) and raw_bytes:
+                try:
+                    await message.answer_document(
+                        document=BufferedInputFile(raw_bytes, filename=fname)
+                    )
+                except Exception as e:
+                    logger.warning("Failed to send attached AI document %s: %s", fname, e)
 
 
 @ai_router.message(Command("ai", "munito", "grok", "assistant", "асистент"))

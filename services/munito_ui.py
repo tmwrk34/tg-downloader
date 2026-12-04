@@ -287,6 +287,54 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "forma_spec",
+            "description": (
+                "Get the compact (~355 token) language reference for the Forma 3D CAD engine. "
+                "Call this first before writing a `.forma` script if you need to check exact Forma syntax, primitives, or transforms."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_3d_model",
+            "description": (
+                "Compile a Forma 3D modeling script (`.forma`) into a 3D file (.stl, .glb, .obj, .step, .3mf), "
+                "a 4-view studio PNG preview render, and an optional SVG blueprint. "
+                "The preview image and 3D model file are automatically sent directly to the Telegram chat."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "script": {
+                        "type": "string",
+                        "description": "Forma DSL script defining the 3D model (call `forma_spec` first if unsure about syntax).",
+                    },
+                    "output_format": {
+                        "type": "string",
+                        "enum": ["stl", "glb", "obj", "step", "3mf"],
+                        "description": "3D export format (default 'stl' for 3D printing, 'glb' for web/games).",
+                    },
+                    "filename": {
+                        "type": "string",
+                        "description": "Base filename without extension (e.g. 'flange', 'dice_tower').",
+                    },
+                    "include_blueprint": {
+                        "type": "boolean",
+                        "description": "Whether to also generate a dimensioned SVG engineering blueprint.",
+                    },
+                },
+                "required": ["script"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"

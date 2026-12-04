@@ -748,6 +748,7 @@ class MunitoAIService(SQLiteWALService):
         user_id: int | None = None,
         user_name: str | None = None,
         attached_images: list[dict[str, Any]] | None = None,
+        attached_files: list[dict[str, Any]] | None = None,
     ) -> None:
         """Evaluate requested tool calls (dice, memory, web search, URL fetch) and append outputs to `messages`."""
         target_chat_id = chat_id if chat_id is not None else 0
@@ -999,6 +1000,33 @@ class MunitoAIService(SQLiteWALService):
                         attached_images.append(
                             {"bytes": img_bytes, "filename": fname, "caption": ""}
                         )
+
+            elif func_name == "forma_spec":
+                tool_output = await self.sandbox_client.get_forma_spec()
+
+            elif func_name == "generate_3d_model":
+                script = str(args.get("script") or "")
+                out_fmt = str(args.get("output_format") or "stl").strip().lower()
+                fname = str(args.get("filename") or "model").strip()
+                inc_bp = bool(args.get("include_blueprint", False))
+                tool_output, prev_images, model_files = await self.sandbox_client.execute_forma(
+                    script=script,
+                    output_format=out_fmt,
+                    filename=fname,
+                    include_blueprint=inc_bp,
+                )
+                if attached_images is not None and prev_images:
+                    for img_bytes, img_name in prev_images:
+                        if len(attached_images) >= 4:
+                            break
+                        attached_images.append(
+                            {"bytes": img_bytes, "filename": img_name, "caption": ""}
+                        )
+                if attached_files is not None and model_files:
+                    for file_bytes, file_name in model_files:
+                        if len(attached_files) >= 4:
+                            break
+                        attached_files.append({"bytes": file_bytes, "filename": file_name})
             else:
                 continue
 
@@ -1022,6 +1050,7 @@ class MunitoAIService(SQLiteWALService):
         user_id: int | None = None,
         user_name: str | None = None,
         attached_images: list[dict[str, Any]] | None = None,
+        attached_files: list[dict[str, Any]] | None = None,
     ) -> str:
         """
         Generate completion from Munito AI with optional referenced text or image context.
@@ -1194,6 +1223,7 @@ class MunitoAIService(SQLiteWALService):
                     user_id=user_id,
                     user_name=user_name,
                     attached_images=attached_images,
+                    attached_files=attached_files,
                 )
 
                 followup_payload = dict(payload)

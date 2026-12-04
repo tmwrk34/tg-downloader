@@ -14,6 +14,8 @@ from services.sandbox_client import PythonSandboxClient
 def test_ai_tools_includes_run_python():
     names = {t["function"]["name"] for t in AI_TOOLS}
     assert "run_python" in names
+    assert "forma_spec" in names
+    assert "generate_3d_model" in names
 
 
 def test_sandbox_execute_code_math_and_stdout():
@@ -138,4 +140,73 @@ async def test_munito_executes_run_python_and_attaches_images():
     assert messages[0]["name"] == "run_python"
     assert "done" in messages[0]["content"]
     assert attached == [{"bytes": fake_png, "filename": "plot.png", "caption": ""}]
+    svc.close()
+
+
+@pytest.mark.asyncio
+async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
+    svc = MunitoAIService(api_key="test-key", db_path=":memory:")
+    messages: list[dict] = []
+    attached_images: list[dict] = []
+    attached_files: list[dict] = []
+    fake_png = b"\x89PNG\r\n\x1a\npreview"
+    fake_stl = b"solid flange\nendsolid flange\n"
+
+    with (
+        patch.object(
+            svc.sandbox_client,
+            "get_forma_spec",
+            new=AsyncMock(return_value={"ok": True, "spec": "box(w, d, h) | cut(cyl(r, h))"}),
+        ),
+        patch.object(
+            svc.sandbox_client,
+            "execute_forma",
+            new=AsyncMock(
+                return_value=(
+                    {
+                        "ok": True,
+                        "exit_code": 0,
+                        "stdout": "watertight=true",
+                        "preview_images": ["flange_preview.png"],
+                        "generated_files": ["flange.stl"],
+                    },
+                    [(fake_png, "flange_preview.png")],
+                    [(fake_stl, "flange.stl")],
+                )
+            ),
+        ),
+    ):
+        await svc._execute_tool_calls(
+            [
+                {
+                    "id": "call_spec",
+                    "function": {"name": "forma_spec", "arguments": "{}"},
+                },
+                {
+                    "id": "call_3d",
+                    "function": {
+                        "name": "generate_3d_model",
+                        "arguments": json.dumps(
+                            {
+                                "script": "flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))",
+                                "output_format": "stl",
+                                "filename": "flange",
+                            }
+                        ),
+                    },
+                },
+            ],
+            messages,
+            chat_id=-1001,
+            attached_images=attached_images,
+            attached_files=attached_files,
+        )
+
+    assert len(messages) == 2
+    assert messages[0]["name"] == "forma_spec"
+    assert "box(" in messages[0]["content"]
+    assert messages[1]["name"] == "generate_3d_model"
+    assert "flange.stl" in messages[1]["content"]
+    assert attached_images == [{"bytes": fake_png, "filename": "flange_preview.png", "caption": ""}]
+    assert attached_files == [{"bytes": fake_stl, "filename": "flange.stl"}]
     svc.close()
