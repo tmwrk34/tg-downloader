@@ -30,22 +30,73 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 HOST = os.getenv("SANDBOX_HOST", "0.0.0.0")
 PORT = int(os.getenv("SANDBOX_PORT", "8090"))
-MAX_TIMEOUT = 15
-DEFAULT_TIMEOUT = 12
-MAX_CODE_CHARS = 20000
+MAX_TIMEOUT = 45
+DEFAULT_TIMEOUT = 25
+MAX_CODE_CHARS = 60000
 MAX_OUTPUT_CHARS = 6000
 MAX_IMAGES = 4
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-MAX_MODEL_BYTES = 15 * 1024 * 1024
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+MAX_MODEL_BYTES = 20 * 1024 * 1024
+SESSION_TTL_SECONDS = 900  # 15 minutes of inactivity
+SESSIONS_ROOT = Path(tempfile.gettempdir()) / "sessions"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ALLOWED_FORMA_FORMATS = {"stl", "glb", "obj", "step", "3mf"}
 FORMA_BIN = os.getenv("FORMA_BIN", "forma")
+
+
+def _sanitize_session_id(session_id: str | None) -> str | None:
+    if not session_id:
+        return None
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(session_id).strip()).strip("_")
+    return cleaned[:64] if cleaned else None
+
+
+def _prune_stale_sessions() -> None:
+    """Delete session workspaces idle longer than SESSION_TTL_SECONDS."""
+    if not SESSIONS_ROOT.is_dir():
+        return
+    now = time.time()
+    for entry in SESSIONS_ROOT.iterdir():
+        if not entry.is_dir():
+            continue
+        try:
+            age = now - entry.stat().st_mtime
+            if age > SESSION_TTL_SECONDS:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _resolve_workspace(session_id: str | None) -> tuple[Path, bool]:
+    """Return `(work_dir, should_cleanup)` — persistent if session_id is given, ephemeral otherwise."""
+    _prune_stale_sessions()
+    safe_sid = _sanitize_session_id(session_id)
+    if safe_sid:
+        SESSIONS_ROOT.mkdir(parents=True, exist_ok=True)
+        work_dir = SESSIONS_ROOT / safe_sid
+        work_dir.mkdir(parents=True, exist_ok=True)
+        os.utime(work_dir, None)
+        return work_dir, False
+    return Path(tempfile.mkdtemp(prefix="run_")), True
+
+
+def reset_session(session_id: str | None) -> dict[str, Any]:
+    """Explicitly clear a persistent session workspace."""
+    safe_sid = _sanitize_session_id(session_id)
+    if not safe_sid:
+        return {"ok": False, "error": "Missing or invalid session_id."}
+    target = SESSIONS_ROOT / safe_sid
+    if target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
+        return {"ok": True, "status": "cleared", "session_id": safe_sid}
+    return {"ok": True, "status": "already_empty", "session_id": safe_sid}
 
 
 def _set_posix_limits(cpu_seconds: int) -> None:
@@ -53,14 +104,18 @@ def _set_posix_limits(cpu_seconds: int) -> None:
     try:
         import resource
 
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (20 * 1024 * 1024, 20 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 2))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024, 50 * 1024 * 1024))
     except Exception:
         pass
 
 
-def execute_code(code: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    """Execute Python code in an isolated temp directory subprocess and collect outputs + images."""
+def execute_code(
+    code: str,
+    timeout: int = DEFAULT_TIMEOUT,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    """Execute Python code in an isolated (optionally session-persistent) workspace and collect outputs + new images."""
     cleaned_code = (code or "").strip()
     if not cleaned_code:
         return {
@@ -83,8 +138,9 @@ def execute_code(code: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
         }
 
     eff_timeout = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
-    work_dir = Path(tempfile.mkdtemp(prefix="run_"))
+    work_dir, should_cleanup = _resolve_workspace(session_id)
     script_path = work_dir / "_script.py"
+    call_start = time.time() - 0.05
 
     try:
         script_path.write_text(cleaned_code, encoding="utf-8")
@@ -137,15 +193,19 @@ def execute_code(code: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
         if timed_out:
             stderr = (stderr + f"\nExecution timed out after {eff_timeout}s.").strip()
 
-        # Collect generated image files from the working directory
+        # Collect only images created or updated during THIS execution
         images: list[dict[str, str]] = []
+        workspace_files: list[str] = []
         for path in sorted(work_dir.iterdir()):
             if not path.is_file() or path.name == "_script.py":
                 continue
+            workspace_files.append(path.name)
             if path.suffix.lower() not in IMAGE_EXTENSIONS:
                 continue
-            size = path.stat().st_size
-            if 0 < size <= MAX_IMAGE_BYTES:
+            st = path.stat()
+            if st.st_mtime < call_start:
+                continue
+            if 0 < st.st_size <= MAX_IMAGE_BYTES:
                 data_b64 = base64.b64encode(path.read_bytes()).decode("ascii")
                 images.append({"filename": path.name, "data_b64": data_b64})
                 if len(images) >= MAX_IMAGES:
@@ -158,9 +218,13 @@ def execute_code(code: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
             "stderr": stderr.strip(),
             "timed_out": timed_out,
             "images": images,
+            "workspace_files": workspace_files[:30],
         }
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        if should_cleanup:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        elif work_dir.is_dir():
+            os.utime(work_dir, None)
 
 
 def get_forma_spec() -> dict[str, Any]:
@@ -190,6 +254,7 @@ def execute_forma(
     filename: str = "model",
     include_blueprint: bool = False,
     timeout: int = DEFAULT_TIMEOUT,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate a `.forma` 3D modeling script and return rendered PNG preview + 3D model file(s)."""
     cleaned_script = (script or "").strip()
@@ -231,7 +296,7 @@ def execute_forma(
     safe_stem = safe_stem[:48]
     eff_timeout = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
 
-    work_dir = Path(tempfile.mkdtemp(prefix="forma_"))
+    work_dir, should_cleanup = _resolve_workspace(session_id)
     script_path = work_dir / f"{safe_stem}.forma"
     model_path = work_dir / f"{safe_stem}.{fmt}"
     preview_path = work_dir / f"{safe_stem}_preview.png"
@@ -314,7 +379,10 @@ def execute_forma(
             "files": [],
         }
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        if should_cleanup:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        elif work_dir.is_dir():
+            os.utime(work_dir, None)
 
 
 class SandboxHandler(BaseHTTPRequestHandler):
@@ -341,7 +409,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.rstrip("/")
-        if path not in ("/execute", "/forma/eval"):
+        if path not in ("/execute", "/forma/eval", "/reset"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -362,6 +430,11 @@ class SandboxHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "Malformed JSON payload"})
             return
 
+        session_id = data.get("session_id")
+        if path == "/reset":
+            self._send_json(200, reset_session(session_id))
+            return
+
         timeout = data.get("timeout", DEFAULT_TIMEOUT)
         try:
             timeout_int = int(timeout)
@@ -370,7 +443,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
         if path == "/execute":
             code = str(data.get("code") or "")
-            result = execute_code(code=code, timeout=timeout_int)
+            result = execute_code(code=code, timeout=timeout_int, session_id=session_id)
         else:
             result = execute_forma(
                 script=str(data.get("script") or ""),
@@ -378,6 +451,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
                 filename=str(data.get("filename") or "model"),
                 include_blueprint=bool(data.get("include_blueprint", False)),
                 timeout=timeout_int,
+                session_id=session_id,
             )
         self._send_json(200, result)
 

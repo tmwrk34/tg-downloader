@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from sandbox.server import execute_code
+from sandbox.server import execute_code, reset_session
 from services.munito import AI_TOOLS, MunitoAIService
 from services.sandbox_client import PythonSandboxClient
 from utils.telegram_media import extract_video_storyboard_sync
@@ -17,6 +17,7 @@ def test_ai_tools_includes_run_python():
     assert "run_python" in names
     assert "forma_spec" in names
     assert "generate_3d_model" in names
+    assert "reset_sandbox" in names
 
 
 def test_sandbox_execute_code_math_and_stdout():
@@ -251,3 +252,28 @@ def test_extract_video_storyboard_from_animated_gif():
     with Image.open(io.BytesIO(storyboard)) as grid:
         assert grid.width > 400
         assert grid.height > 400
+
+
+def test_sandbox_persistent_session_and_reset():
+    sid = "test_persist_session_123"
+    reset_session(sid)
+    try:
+        r1 = execute_code("open('part1.txt', 'w').write('hello_forma')", timeout=5, session_id=sid)
+        assert r1["ok"] is True
+        assert "part1.txt" in r1["workspace_files"]
+
+        r2 = execute_code("print(open('part1.txt').read() + '_step2')", timeout=5, session_id=sid)
+        assert r2["ok"] is True
+        assert r2["stdout"] == "hello_forma_step2"
+
+        cleared = reset_session(sid)
+        assert cleared["ok"] is True
+        assert cleared["status"] == "cleared"
+
+        r3 = execute_code(
+            "import os; print(os.path.exists('part1.txt'))", timeout=5, session_id=sid
+        )
+        assert r3["ok"] is True
+        assert r3["stdout"] == "False"
+    finally:
+        reset_session(sid)

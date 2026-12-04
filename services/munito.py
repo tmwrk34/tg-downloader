@@ -996,14 +996,15 @@ class MunitoAIService(SQLiteWALService):
 
             elif func_name == "run_python":
                 code = str(args.get("code") or "")
-                raw_timeout = args.get("timeout", 12)
+                raw_timeout = args.get("timeout", 25)
                 try:
                     t_sec = int(raw_timeout)
                 except (TypeError, ValueError):
-                    t_sec = 12
+                    t_sec = 25
                 tool_output, gen_images = await self.sandbox_client.execute_python(
                     code=code,
                     timeout=t_sec,
+                    session_id=f"chat_{target_chat_id}",
                 )
                 if attached_images is not None and gen_images:
                     for img_bytes, fname in gen_images:
@@ -1026,6 +1027,7 @@ class MunitoAIService(SQLiteWALService):
                     output_format=out_fmt,
                     filename=fname,
                     include_blueprint=inc_bp,
+                    session_id=f"chat_{target_chat_id}",
                 )
                 if attached_images is not None and prev_images:
                     for img_bytes, img_name in prev_images:
@@ -1039,6 +1041,11 @@ class MunitoAIService(SQLiteWALService):
                         if len(attached_files) >= 4:
                             break
                         attached_files.append({"bytes": file_bytes, "filename": file_name})
+
+            elif func_name == "reset_sandbox":
+                tool_output = await self.sandbox_client.reset_workspace(
+                    session_id=f"chat_{target_chat_id}"
+                )
             else:
                 continue
 
@@ -1157,7 +1164,7 @@ class MunitoAIService(SQLiteWALService):
         payload: dict[str, Any] = {
             "model": target_model,
             "messages": messages,
-            "max_tokens": 2048,
+            "max_tokens": 4096,
             "stream": False,
             "tools": AI_TOOLS,
             "tool_choice": "auto",

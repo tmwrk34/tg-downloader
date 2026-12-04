@@ -17,7 +17,7 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 DEFAULT_PYTHON_SANDBOX_URL = "http://python-sandbox:8090"
-DEFAULT_SANDBOX_HTTP_TIMEOUT = 22.0
+DEFAULT_SANDBOX_HTTP_TIMEOUT = 55.0
 
 
 class PythonSandboxClient:
@@ -34,10 +34,11 @@ class PythonSandboxClient:
     async def execute_python(
         self,
         code: str,
-        timeout: int = 12,
+        timeout: int = 25,
+        session_id: str | None = None,
     ) -> tuple[dict[str, Any], list[tuple[bytes, str]]]:
         """
-        Execute Python code in the sandbox.
+        Execute Python code in the sandbox (optionally preserving files across calls via `session_id`).
 
         Returns `(tool_output_dict, decoded_images)` where `decoded_images` is a list
         of `(image_bytes, filename)` tuples ready to upload to Telegram.
@@ -46,15 +47,18 @@ class PythonSandboxClient:
         if not cleaned:
             return {"ok": False, "error": "Code cannot be empty."}, []
 
-        eff_timeout = max(1, min(int(timeout or 12), 15))
+        eff_timeout = max(1, min(int(timeout or 25), 45))
         endpoint = f"{self.sandbox_url}/execute"
-        client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 8.0))
+        client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 10.0))
+        req_payload: dict[str, Any] = {"code": cleaned, "timeout": eff_timeout}
+        if session_id:
+            req_payload["session_id"] = session_id
 
         try:
             async with aiohttp.ClientSession(timeout=client_timeout) as session:
                 async with session.post(
                     endpoint,
-                    json={"code": cleaned, "timeout": eff_timeout},
+                    json=req_payload,
                     headers={"Content-Type": "application/json"},
                 ) as resp:
                     if resp.status != 200:
@@ -98,12 +102,31 @@ class PythonSandboxClient:
             "stderr": str(data.get("stderr") or ""),
             "timed_out": bool(data.get("timed_out")),
         }
+        if data.get("workspace_files"):
+            tool_output["workspace_files"] = data["workspace_files"]
         if image_names:
             tool_output["generated_images"] = image_names
             tool_output["note"] = (
                 "Generated image(s) have been automatically attached to be sent as Telegram photo(s)."
             )
         return tool_output, decoded_images
+
+    async def reset_workspace(self, session_id: str) -> dict[str, Any]:
+        """Explicitly clear a persistent session workspace in the sandbox."""
+        endpoint = f"{self.sandbox_url}/reset"
+        client_timeout = aiohttp.ClientTimeout(total=10.0)
+        try:
+            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+                async with session.post(
+                    endpoint,
+                    json={"session_id": session_id},
+                    headers={"Content-Type": "application/json"},
+                ) as resp:
+                    if resp.status != 200:
+                        return {"ok": False, "error": f"Sandbox reset HTTP {resp.status}"}
+                    return await resp.json(content_type=None)
+        except Exception as exc:
+            return {"ok": False, "error": f"Failed to reset sandbox workspace: {exc}"}
 
     async def get_forma_spec(self) -> dict[str, Any]:
         """Fetch the compact Forma 3D DSL language reference from the sandbox."""
@@ -124,7 +147,8 @@ class PythonSandboxClient:
         output_format: str = "stl",
         filename: str = "model",
         include_blueprint: bool = False,
-        timeout: int = 12,
+        timeout: int = 25,
+        session_id: str | None = None,
     ) -> tuple[dict[str, Any], list[tuple[bytes, str]], list[tuple[bytes, str]]]:
         """
         Evaluate a `.forma` 3D script in the sandbox.
@@ -135,17 +159,19 @@ class PythonSandboxClient:
         if not cleaned:
             return {"ok": False, "error": "Forma script cannot be empty."}, [], []
 
-        eff_timeout = max(1, min(int(timeout or 12), 15))
+        eff_timeout = max(1, min(int(timeout or 25), 45))
         endpoint = f"{self.sandbox_url}/forma/eval"
-        client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 8.0))
+        client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 10.0))
 
-        payload = {
+        payload: dict[str, Any] = {
             "script": cleaned,
             "format": (output_format or "stl").strip().lower(),
             "filename": (filename or "model").strip(),
             "include_blueprint": bool(include_blueprint),
             "timeout": eff_timeout,
         }
+        if session_id:
+            payload["session_id"] = session_id
 
         try:
             async with aiohttp.ClientSession(timeout=client_timeout) as session:

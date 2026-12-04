@@ -267,9 +267,9 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "run_python",
             "description": (
-                "Execute a Python 3.13 script in an isolated offline sandbox (has numpy, pillow, matplotlib, and the `forma` CLI; no internet access). "
-                "Use for exact math, probability/poker/D&D simulations, data processing, code verification, plotting charts, or creating looping animated GIFs. "
-                "Any .png/.jpg/.gif file saved in the current working directory (e.g. `plt.savefig('chart.png')` or `imgs[0].save('spin.gif', save_all=True, append_images=imgs[1:], duration=60, loop=0)`) is automatically sent to the Telegram chat (GIFs play as looping animations)."
+                "Execute a Python 3.13 script in a persistent per-chat offline sandbox (256MB workspace, files persist across calls for 15 min; has numpy, pillow, matplotlib, and `forma` CLI). "
+                "You can build large `.forma` models incrementally across multiple calls, read/edit files from previous calls, or render rotating 3D GIFs. "
+                "Any NEW .png/.jpg/.gif file saved during the call is automatically sent to the Telegram chat (GIFs play as looping animations)."
             ),
             "parameters": {
                 "type": "object",
@@ -280,7 +280,7 @@ AI_TOOLS: list[dict[str, Any]] = [
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": "Execution timeout in seconds (1-15, default 12).",
+                        "description": "Execution timeout in seconds (1-45, default 25).",
                     },
                 },
                 "required": ["code"],
@@ -335,6 +335,19 @@ AI_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["script"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "reset_sandbox",
+            "description": (
+                "Clear all files in this chat's persistent sandbox workspace to start fresh."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
             },
         },
     },
