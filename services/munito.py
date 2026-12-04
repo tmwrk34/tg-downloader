@@ -63,6 +63,9 @@ from services.web_tools import DEFAULT_SEARXNG_URL, WebToolsService
 
 logger = logging.getLogger(__name__)
 
+MAX_TOOL_ROUNDS_HARD_CAP = 60
+DEFAULT_MAX_TOOL_ROUNDS = 60
+
 
 def resolve_default_ai_db() -> str:
     """Resolve the default SQLite path for AI assistant, falling back to local dir if data/ is not writable."""
@@ -85,6 +88,7 @@ class MunitoAIService(SQLiteWALService):
         mem0_enabled: bool | None = None,
         mem0_qdrant_path: str | Path = "./data/qdrant",
         mem0_dir: str | Path = "./data/mem0",
+        max_tool_rounds: int | None = None,
     ) -> None:
         self.api_key = api_key
         self.default_model = model
@@ -94,6 +98,14 @@ class MunitoAIService(SQLiteWALService):
         self.base_url = clean_base
         self.system_prompt = system_prompt or load_system_prompt()
         self.timeout_seconds = timeout_seconds
+        raw_rounds = max_tool_rounds
+        if raw_rounds is None:
+            env_rounds = os.getenv("MUNITO_MAX_TOOL_ROUNDS")
+            if env_rounds and env_rounds.strip().isdigit():
+                raw_rounds = int(env_rounds.strip())
+            else:
+                raw_rounds = DEFAULT_MAX_TOOL_ROUNDS
+        self.max_tool_rounds = max(1, min(int(raw_rounds), MAX_TOOL_ROUNDS_HARD_CAP))
 
         resolved = str(db_path) if db_path is not None else resolve_default_ai_db()
         super().__init__(resolved)
@@ -1205,16 +1217,34 @@ class MunitoAIService(SQLiteWALService):
             message_obj = choices[0].get("message") or {}
             tool_calls = message_obj.get("tool_calls") or []
 
-            max_tool_rounds = 8
+            max_tool_rounds = self.max_tool_rounds
+            recent_signatures: list[str] = []
             for round_idx in range(max_tool_rounds):
                 if not tool_calls:
                     break
                 logger.info(
-                    "Munito AI invoked %d tool call(s) (round=%d, chat_id=%s)",
+                    "Munito AI invoked %d tool call(s) (round=%d/%d, chat_id=%s)",
                     len(tool_calls),
                     round_idx + 1,
+                    max_tool_rounds,
                     chat_id,
                 )
+                sig = json.dumps(
+                    [
+                        (
+                            (tc.get("function") or {}).get("name"),
+                            (tc.get("function") or {}).get("arguments"),
+                        )
+                        for tc in tool_calls
+                    ],
+                    sort_keys=True,
+                )
+                recent_signatures.append(sig)
+                is_stalled = (
+                    len(recent_signatures) >= 3
+                    and recent_signatures[-1] == recent_signatures[-2] == recent_signatures[-3]
+                )
+
                 messages.append(message_obj)
                 await self._execute_tool_calls(
                     tool_calls,
@@ -1225,10 +1255,20 @@ class MunitoAIService(SQLiteWALService):
                     attached_images=attached_images,
                     attached_files=attached_files,
                 )
+                if is_stalled:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "You repeated the exact same tool call 3 times. "
+                                "Change your approach or give your final response now."
+                            ),
+                        }
+                    )
 
                 followup_payload = dict(payload)
                 followup_payload["messages"] = messages
-                if round_idx == max_tool_rounds - 1:
+                if round_idx == max_tool_rounds - 1 or is_stalled:
                     followup_payload.pop("tools", None)
                     followup_payload.pop("tool_choice", None)
 
