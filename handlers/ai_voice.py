@@ -18,6 +18,7 @@ from filters.admin import is_chat_admin
 from services.avatar_renderer import (
     AVATARS,
     CIRCLE_SIZE,
+    get_avatar_by_id,
     get_avatar_index,
     get_avatar_preview_image,
     render_avatar_video_note,
@@ -260,10 +261,11 @@ def build_avatar_picker_keyboard(chat_id: int, idx: int) -> InlineKeyboardMarkup
 def format_avatar_preview_caption(idx: int, current_avatar_id: str) -> str:
     total = len(AVATARS)
     av = AVATARS[max(0, min(idx, total - 1))]
-    active_badge = "  <i>(⭐️ активний)</i>" if av.avatar_id == current_avatar_id else ""
+    active_id = get_avatar_by_id(current_avatar_id).avatar_id
+    active_badge = "  <i>(⭐️ активний)</i>" if av.avatar_id == active_id else ""
     return (
         f"🎭 <b>Персонаж {idx + 1}/{total}:</b> {html.escape(av.display_label)}{active_badge}\n"
-        "<i>Використовується для анімованих кружечків (/circle або @bot).</i>"
+        "<i>Емоції: neutral, smile, shy, angry, sad • Characters: LivLiv (livliv.ai)</i>"
     )
 
 
@@ -369,15 +371,27 @@ async def avatar_callback_handler(callback: CallbackQuery) -> None:
 
 @voice_router.message(Command("circle", "кружечок", "кружок"))
 async def circle_command_handler(message: Message, command: CommandObject) -> None:
-    """Render and send an animated 2.5D PNGTuber video note (`/circle <text>`)."""
+    """Render and send an animated 2.5D LivLiv video note (`/circle [emotion] <text>`)."""
+    from services.livliv_rig import VALID_EMOTIONS
+
     raw_text = (command.args or "").strip()
+    emotion: str | None = None
+
+    # Allow optional leading emotion tag: `/circle smile Привіт!` or `/circle angry ...`
+    if raw_text:
+        parts = raw_text.split(maxsplit=1)
+        if parts[0].lower() in VALID_EMOTIONS:
+            emotion = parts[0].lower()
+            raw_text = parts[1].strip() if len(parts) > 1 else ""
+
     if not raw_text and message.reply_to_message:
         raw_text = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
 
     if not raw_text:
         await safe_reply(
             message,
-            "🎥 Використання: <code>/circle &lt;текст&gt;</code> (або реплай на повідомлення).\n"
+            "🎥 Використання: <code>/circle &lt;текст&gt;</code> або "
+            "<code>/circle smile|shy|angry|sad &lt;текст&gt;</code> (або реплай).\n"
             "Обрати персонажа: <code>/avatar</code> | Обрати голос: <code>/voice</code>",
             parse_mode="HTML",
         )
@@ -392,12 +406,14 @@ async def circle_command_handler(message: Message, command: CommandObject) -> No
                     raw_text,
                     voice=cfg.tts_voice,
                     avatar_id=cfg.avatar_id,
+                    emotion=emotion,
                 )
         else:
             mp4_bytes, dur_sec = await render_avatar_video_note(
                 raw_text,
                 voice=cfg.tts_voice,
                 avatar_id=cfg.avatar_id,
+                emotion=emotion,
             )
         await message.answer_video_note(
             video_note=BufferedInputFile(mp4_bytes, filename="circle.mp4"),

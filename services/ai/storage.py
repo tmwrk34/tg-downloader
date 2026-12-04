@@ -40,7 +40,7 @@ class AIChatStorageMixin:
                     context_mode TEXT NOT NULL DEFAULT 'mentions',
                     context_size INTEGER NOT NULL DEFAULT 10,
                     tts_voice TEXT NOT NULL DEFAULT 'uk-UA-OstapNeural',
-                    avatar_id TEXT NOT NULL DEFAULT 'bard'
+                    avatar_id TEXT NOT NULL DEFAULT 'elio'
                 )
                 """
             )
@@ -49,7 +49,7 @@ class AIChatStorageMixin:
                 "ALTER TABLE ai_chat_settings ADD COLUMN context_mode TEXT NOT NULL DEFAULT 'mentions'",
                 "ALTER TABLE ai_chat_settings ADD COLUMN context_size INTEGER NOT NULL DEFAULT 10",
                 "ALTER TABLE ai_chat_settings ADD COLUMN tts_voice TEXT NOT NULL DEFAULT 'uk-UA-OstapNeural'",
-                "ALTER TABLE ai_chat_settings ADD COLUMN avatar_id TEXT NOT NULL DEFAULT 'bard'",
+                "ALTER TABLE ai_chat_settings ADD COLUMN avatar_id TEXT NOT NULL DEFAULT 'elio'",
             ):
                 with contextlib.suppress(sqlite3.OperationalError):
                     self._conn.execute(col_ddl)

@@ -383,8 +383,9 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "send_video_note",
             "description": (
-                "Synthesize spoken text and render an animated 2.5D PNGTuber Telegram video note (round video circle, 384x384) "
-                "using the chat's chosen avatar and neural TTS voice with lip-sync, blinking, and bounce. "
+                "Synthesize spoken text and render an animated 2.5D LivLiv Telegram video note (round video circle, 384x384) "
+                "using the chat's chosen character rig (Elio / Lilith) and neural TTS voice with 5-viseme lip-sync, "
+                "spring-physics head/hair motion, eye gaze, blinking, and facial expressions. "
                 "Use whenever the user asks you to record a video circle ('кружечок', 'кружок', 'video note', 'покажись') or speak on camera."
             ),
             "parameters": {
@@ -393,6 +394,11 @@ AI_TOOLS: list[dict[str, Any]] = [
                     "text": {
                         "type": "string",
                         "description": "The exact text to speak in the video circle (plain natural speech, keep concise — max ~40s / 600 chars).",
+                    },
+                    "emotion": {
+                        "type": "string",
+                        "enum": ["neutral", "smile", "shy", "angry", "sad"],
+                        "description": "Facial expression for the avatar ('neutral', 'smile', 'shy', 'angry', 'sad'). Pick one that matches the mood of your reply.",
                     },
                     "rate": {
                         "type": "string",

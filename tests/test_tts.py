@@ -172,6 +172,13 @@ async def test_send_voice_tool_uses_chat_default_voice(tmp_path: Path):
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_real_circle_render_with_ffmpeg():
     from services.avatar_renderer import _render_circle_sync
+    from services.livliv_rig import detect_emotion_from_text
+
+    assert detect_emotion_from_text("Ахахах це супер круто!") == "smile"
+    assert detect_emotion_from_text("Мене це вже бісить!!") == "angry"
+    assert detect_emotion_from_text("Ой, мені так сумно 😢") == "sad"
+    assert detect_emotion_from_text("Ну дякую, червонію 😳") == "shy"
+    assert detect_emotion_from_text("Звичайне речення.") == "neutral"
 
     # Generate a tiny 1-second test MP3 via ffmpeg and render a real 384x384 MP4 video_note
     tone = subprocess.run(
@@ -191,7 +198,12 @@ def test_real_circle_render_with_ffmpeg():
         capture_output=True,
         check=True,
     )
-    mp4_bytes, dur_sec = _render_circle_sync(tone.stdout, avatar_id="anime", fps=12)
+    mp4_bytes, dur_sec = _render_circle_sync(
+        tone.stdout,
+        avatar_id="lilith",
+        fps=12,
+        emotion="smile",
+    )
     assert len(mp4_bytes) > 5000
     assert b"ftyp" in mp4_bytes[:64]
     assert dur_sec == 1
@@ -259,7 +271,10 @@ async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
             tool_calls=[
                 {
                     "id": "call_vn_1",
-                    "function": {"name": "send_video_note", "arguments": '{"text": "Привіт чат!"}'},
+                    "function": {
+                        "name": "send_video_note",
+                        "arguments": '{"text": "Привіт чат!", "emotion": "smile"}',
+                    },
                 }
             ],
             messages=messages,
@@ -269,7 +284,8 @@ async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
     mock_render.assert_awaited_once_with(
         "Привіт чат!",
         voice=DEFAULT_TTS_VOICE,
-        avatar_id="anime",
+        avatar_id="lilith",
+        emotion="smile",
         rate="+0%",
         pitch="+0Hz",
     )

@@ -358,6 +358,7 @@ async def execute_tool_calls(
 
         elif func_name == "send_video_note":
             circle_text = str(args.get("text") or "").strip()
+            circle_emotion = str(args.get("emotion") or "").strip().lower() or None
             circle_rate = str(args.get("rate") or "+0%").strip()
             circle_pitch = str(args.get("pitch") or "+0Hz").strip()
             if not circle_text:
@@ -382,6 +383,7 @@ async def execute_tool_calls(
                         circle_text,
                         voice=target_voice,
                         avatar_id=target_avatar,
+                        emotion=circle_emotion,
                         rate=circle_rate,
                         pitch=circle_pitch,
                     )
