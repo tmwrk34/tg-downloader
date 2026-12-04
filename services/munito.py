@@ -1517,6 +1517,39 @@ class MunitoAIService(SQLiteWALService):
             message_obj = choices[0].get("message") or {}
             tool_calls = message_obj.get("tool_calls") or []
 
+            # Anti-thinking-loop recovery: if model burned all tokens in internal `reasoning`
+            # with empty `content` and no `tool_calls`, retry once with `reasoning_effort="none"`.
+            if (
+                not tool_calls
+                and not (message_obj.get("content") or "").strip()
+                and message_obj.get("reasoning")
+                and "PYTEST_CURRENT_TEST" not in os.environ
+            ):
+                logger.warning(
+                    "Model %s stalled in reasoning loop (chat_id=%s) — retrying with reasoning_effort='none'",
+                    target_model,
+                    chat_id,
+                )
+                retry_payload = dict(payload)
+                retry_payload["reasoning_effort"] = "none"
+                data_r, (pr, cr, tr) = await self._send_completion_request(
+                    session=session,
+                    url=url,
+                    payload=retry_payload,
+                    headers=headers,
+                    chat_id=chat_id,
+                    target_model=target_model,
+                    reasoning_info="none",
+                    vision_info=vision_info,
+                )
+                p_tok += pr
+                c_tok += cr
+                t_tok += tr
+                choices_r = data_r.get("choices") or []
+                if choices_r:
+                    message_obj = choices_r[0].get("message") or {}
+                    tool_calls = message_obj.get("tool_calls") or []
+
             max_tool_rounds = self.max_tool_rounds
             recent_signatures: list[str] = []
             for round_idx in range(max_tool_rounds):

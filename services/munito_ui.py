@@ -357,8 +357,8 @@ DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
 
 AVAILABLE_MODELS = [
     "deepseek-ai/deepseek-v4.1-flash-1017",
-    "qwen/qwen3.8-27b",
     "deepseek-ai/deepseek-v4-flash",
+    "qwen/qwen3.8-27b",
     "zai-org/glm-5.3-flash",
     "google/gemma-4-12b",
 ]
