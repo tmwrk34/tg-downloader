@@ -1058,6 +1058,100 @@ class MunitoAIService(SQLiteWALService):
                 }
             )
 
+    def _schedule_visual_memory_capture(
+        self,
+        chat_id: int,
+        image_bytes: bytes,
+        image_mime: str,
+        user_prompt: str,
+        user_id: int | None,
+        user_name: str | None,
+        model: str,
+    ) -> None:
+        """
+        Fire-and-forget background Vision pass that extracts a concise factual visual
+        description (e.g. a person's appearance or key scene details) and stores it in
+        long-term memory (Mem0 + SQLite) so the bot remembers images across turns.
+        """
+        if not self.is_configured or not image_bytes:
+            return
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            return
+
+        async def _worker() -> None:
+            try:
+                b64_img = base64.b64encode(image_bytes).decode("ascii")
+                prompt_text = (
+                    "Опиши кратко и фактологически (2–4 предложения, на языке контекста ниже), "
+                    "что изображено на картинке, чтобы это можно было запомнить в долгосрочной памяти. "
+                    "Если в контексте назван конкретный человек (например, имя участника чата), "
+                    "обязательно опиши его внешность (причёска, очки, борода, черты лица, одежда). "
+                    "Без вводных фраз вроде 'На изображении показано'.\n\n"
+                    f"Контекст сообщения: {user_prompt[:400]}"
+                )
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt_text},
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:{image_mime};base64,{b64_img}"},
+                                },
+                            ],
+                        }
+                    ],
+                    "max_tokens": 350,
+                    "temperature": 0.2,
+                    "stream": False,
+                }
+                headers = {
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                }
+                url = f"{self.base_url}/chat/completions"
+                timeout = aiohttp.ClientTimeout(total=45.0)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.post(url, json=payload, headers=headers) as resp:
+                        if resp.status >= 400:
+                            return
+                        data = await resp.json()
+
+                choices = data.get("choices") or []
+                if not choices:
+                    return
+                desc = str((choices[0].get("message") or {}).get("content") or "").strip()
+                if not desc:
+                    return
+
+                await asyncio.to_thread(
+                    self.memory_manager.add_memory,
+                    chat_id,
+                    desc,
+                    "fact",
+                    "Визуальная память",
+                    user_name or "",
+                    0.85,
+                )
+                self.mem0_service.schedule_exchange_extraction(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    user_name=user_name,
+                    user_text=f"Визуальное описание фото ({user_prompt[:120]}): {desc}",
+                    assistant_text="Запомнил визуальные детали.",
+                )
+                logger.info("Captured visual memory for chat_id=%s (%d chars)", chat_id, len(desc))
+            except Exception as exc:
+                logger.debug("Background visual memory capture failed: %s", exc)
+
+        try:
+            task = asyncio.create_task(_worker())
+            self.mem0_service._track_task(task)
+        except RuntimeError:
+            pass
+
     async def generate_reply(
         self,
         prompt: str,
@@ -1335,6 +1429,16 @@ class MunitoAIService(SQLiteWALService):
                 user_text=hist_user_text,
                 assistant_text=reply_result,
             )
+            if image_bytes:
+                self._schedule_visual_memory_capture(
+                    chat_id=chat_id,
+                    image_bytes=image_bytes,
+                    image_mime=image_mime,
+                    user_prompt=full_text_prompt,
+                    user_id=user_id,
+                    user_name=user_name,
+                    model=target_model,
+                )
 
         return reply_result
 
