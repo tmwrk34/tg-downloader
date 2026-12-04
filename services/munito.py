@@ -1378,7 +1378,8 @@ class MunitoAIService(SQLiteWALService):
             "tool_choice": "auto",
         }
 
-        if "deepseek" in target_model.lower():
+        _reasoning_models = ("deepseek", "qwen", "glm")
+        if any(k in target_model.lower() for k in _reasoning_models):
             raw_effort = (
                 (cfg.reasoning_effort or "low").lower() if (chat_id is not None and cfg) else "low"
             )
@@ -1449,7 +1450,12 @@ class MunitoAIService(SQLiteWALService):
             for idx, cand_model in enumerate(candidate_models):
                 attempt_payload = dict(payload)
                 attempt_payload["model"] = cand_model
-                if "deepseek" not in cand_model.lower():
+                if any(k in cand_model.lower() for k in _reasoning_models):
+                    attempt_payload.setdefault(
+                        "reasoning_effort",
+                        payload.get("reasoning_effort") or "low",
+                    )
+                else:
                     attempt_payload.pop("reasoning_effort", None)
                 cand_reasoning = attempt_payload.get("reasoning_effort", "n/a")
                 try:
