@@ -145,6 +145,7 @@ class MunitoAIService(SQLiteWALService):
         self.base_url = clean_base
         self.system_prompt = system_prompt or load_system_prompt()
         self.timeout_seconds = timeout_seconds
+        self.service_tier = (os.getenv("MUNITO_SERVICE_TIER", "flex") or "flex").strip().lower()
         raw_rounds = max_tool_rounds
         if raw_rounds is None:
             env_rounds = os.getenv("MUNITO_MAX_TOOL_ROUNDS")
@@ -804,6 +805,17 @@ class MunitoAIService(SQLiteWALService):
                             reset_ts=time.time() + 120.0,
                         )
                     if resp.status == 503:
+                        # If running on cheaper `flex` tier and servers are busy, retry once on `standard`
+                        if (
+                            headers.get("munito-service-tier") == "flex"
+                            and attempt < max_attempts - 1
+                        ):
+                            logger.info(
+                                "Munito AI `flex` tier busy (503) for %s — retrying on `standard` tier",
+                                target_model,
+                            )
+                            headers = {**headers, "munito-service-tier": "standard"}
+                            continue
                         logger.warning(
                             "Munito AI error: 503 Service unavailable / no capacity (model=%s)",
                             target_model,
@@ -1222,6 +1234,7 @@ class MunitoAIService(SQLiteWALService):
                 headers = {
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
+                    "munito-service-tier": "flex",
                 }
                 url = f"{self.base_url}/chat/completions"
                 timeout = aiohttp.ClientTimeout(total=45.0)
@@ -1409,6 +1422,7 @@ class MunitoAIService(SQLiteWALService):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "munito-service-tier": self.service_tier,
         }
         url = f"{self.base_url}/chat/completions"
         timeout = aiohttp.ClientTimeout(

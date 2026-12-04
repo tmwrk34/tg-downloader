@@ -290,6 +290,7 @@ class StyleProfilerService:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "munito-service-tier": "flex",
         }
         url = f"{self.base_url}/chat/completions"
         timeout = aiohttp.ClientTimeout(total=45.0)
