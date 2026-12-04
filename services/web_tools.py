@@ -15,9 +15,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import socket
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import trafilatura
@@ -29,6 +30,30 @@ DEFAULT_SEARXNG_URL = "http://searxng:8080"
 DEFAULT_MAX_FETCH_CHARS = 8000
 DEFAULT_FETCH_TIMEOUT = 20.0
 DEFAULT_SEARCH_TIMEOUT = 15.0
+DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+_IMG_SKIP_PATTERNS = (
+    "favicon",
+    "sprite",
+    "emoji",
+    "avatar",
+    "icon",
+    "logo",
+    "pixel",
+    "tracker",
+    "1x1",
+    ".svg",
+    ".ico",
+    "data:image/",
+    "styles.redditmedia.com",
+    "www.redditstatic.com",
+)
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((https?://[^\s)]+)\)")
+_HTML_META_IMG_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_HTML_IMG_SRC_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
 
 # Domains that heavily rely on JS or block raw scrapers — prefer Jina Reader directly or on short extract
 _JS_HEAVY_DOMAINS = (
@@ -132,6 +157,44 @@ def _truncate_text(text: str, max_chars: int) -> tuple[str, bool]:
         f"{truncated}\n\n[... Content truncated at {max_chars} characters to fit context window ...]",
         True,
     )
+
+
+def _is_useful_image_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    return not any(pat in low for pat in _IMG_SKIP_PATTERNS)
+
+
+def _extract_images_from_html(html_text: str, base_url: str, limit: int = 6) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    candidates = list(_HTML_META_IMG_RE.findall(html_text)) + list(
+        _HTML_IMG_SRC_RE.findall(html_text)
+    )
+    for raw in candidates:
+        resolved = urljoin(base_url, raw.strip())
+        if resolved in seen or not _is_useful_image_url(resolved):
+            continue
+        seen.add(resolved)
+        found.append(resolved)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _extract_images_from_markdown(md_text: str, limit: int = 6) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in _MD_IMAGE_RE.findall(md_text or ""):
+        cleaned = raw.strip().rstrip(".,;:")
+        if cleaned in seen or not _is_useful_image_url(cleaned):
+            continue
+        seen.add(cleaned)
+        found.append(cleaned)
+        if len(found) >= limit:
+            break
+    return found
 
 
 class WebToolsService:
@@ -247,8 +310,110 @@ class WebToolsService:
             response["infoboxes"] = infoboxes
         return response
 
-    async def _fetch_tier1_trafilatura(self, url: str) -> tuple[str | None, str | None]:
-        """Tier 1: Fetch HTML with curl_cffi Chrome impersonation and extract Markdown via trafilatura."""
+    async def search_images(
+        self,
+        query: str,
+        max_results: int = 5,
+    ) -> dict[str, Any]:
+        """Search for images using SearXNG `categories=images` JSON API."""
+        q = (query or "").strip()
+        if not q:
+            return {"error": "Image search query cannot be empty."}
+
+        limit = max(1, min(int(max_results or 5), 10))
+        params = {
+            "q": q,
+            "format": "json",
+            "categories": "images",
+        }
+        search_endpoint = f"{self.searxng_url}/search"
+        timeout = aiohttp.ClientTimeout(total=self.search_timeout)
+
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(
+                    search_endpoint,
+                    params=params,
+                    headers={"Accept": "application/json", "User-Agent": "BardTavernaBot/1.0"},
+                ) as resp:
+                    if resp.status != 200:
+                        return {
+                            "error": f"SearXNG image search failed with HTTP {resp.status}.",
+                            "query": q,
+                        }
+                    data = await resp.json(content_type=None)
+        except TimeoutError:
+            return {"error": "Image search timed out.", "query": q}
+        except aiohttp.ClientError as exc:
+            return {
+                "error": f"Search engine ({self.searxng_url}) is unreachable: {exc}",
+                "query": q,
+            }
+        except Exception as exc:
+            logger.exception("Unexpected error during search_images")
+            return {"error": f"Image search failed: {exc}", "query": q}
+
+        images: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in data.get("results") or []:
+            img_url = str(item.get("img_src") or item.get("thumbnail_src") or "").strip()
+            if not img_url or img_url in seen or not _is_useful_image_url(img_url):
+                continue
+            seen.add(img_url)
+            entry: dict[str, str] = {
+                "title": str(item.get("title") or "").strip(),
+                "image_url": img_url,
+                "source_url": str(item.get("url") or "").strip(),
+            }
+            if item.get("resolution"):
+                entry["resolution"] = str(item["resolution"])
+            images.append(entry)
+            if len(images) >= limit:
+                break
+
+        return {
+            "query": q,
+            "result_count": len(images),
+            "images": images,
+        }
+
+    async def download_image(
+        self,
+        url: str,
+        max_bytes: int = DEFAULT_MAX_IMAGE_BYTES,
+    ) -> tuple[bytes, str] | None:
+        """Safely download a public image URL (with SSRF guard & size limit) for Telegram upload."""
+        cleaned = (url or "").strip()
+        is_valid, reason = await validate_public_url(cleaned)
+        if not is_valid:
+            logger.warning("Blocked image download for %s: %s", cleaned, reason)
+            return None
+
+        try:
+            async with CurlAsyncSession(impersonate="chrome", timeout=self.fetch_timeout) as s:
+                resp = await s.get(cleaned, allow_redirects=True)
+                if resp.status_code >= 400:
+                    return None
+                content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                raw = resp.content
+                if not raw or len(raw) > max_bytes:
+                    return None
+                if content_type and not content_type.startswith("image/"):
+                    return None
+                ext = ".jpg"
+                if "png" in content_type:
+                    ext = ".png"
+                elif "webp" in content_type:
+                    ext = ".webp"
+                elif "gif" in content_type:
+                    ext = ".gif"
+                return raw, f"image{ext}"
+        except Exception as exc:
+            logger.debug("Failed to download image %s: %s", cleaned, exc)
+            return None
+
+    async def _fetch_tier1_trafilatura(self, url: str) -> tuple[str | None, str | None, list[str]]:
+        """Tier 1: Fetch HTML with curl_cffi Chrome impersonation and extract Markdown + image URLs."""
         try:
             async with CurlAsyncSession(impersonate="chrome", timeout=self.fetch_timeout) as s:
                 resp = await s.get(
@@ -257,17 +422,18 @@ class WebToolsService:
                     headers={"Accept-Language": "uk,ru;q=0.9,en-US;q=0.8,en;q=0.7"},
                 )
                 if resp.status_code >= 400:
-                    return None, f"HTTP {resp.status_code}"
+                    return None, f"HTTP {resp.status_code}", []
                 content_type = (resp.headers.get("content-type") or "").lower()
                 if "text/plain" in content_type or "application/json" in content_type:
-                    return resp.text, None
+                    return resp.text, None, []
                 html_text = resp.text
         except Exception as exc:
-            return None, str(exc)
+            return None, str(exc), []
 
         if not html_text or len(html_text.strip()) < 50:
-            return None, "Empty HTML response"
+            return None, "Empty HTML response", []
 
+        images = _extract_images_from_html(html_text, url, limit=6)
         extracted = await asyncio.to_thread(
             trafilatura.extract,
             html_text,
@@ -278,10 +444,10 @@ class WebToolsService:
             favor_recall=True,
         )
         if not extracted or len(extracted.strip()) < 120:
-            return None, "Insufficient extracted text"
-        return extracted.strip(), None
+            return None, "Insufficient extracted text", images
+        return extracted.strip(), None, images
 
-    async def _fetch_tier2_jina(self, url: str) -> tuple[str | None, str | None]:
+    async def _fetch_tier2_jina(self, url: str) -> tuple[str | None, str | None, list[str]]:
         """Tier 2 fallback: Use Jina Reader (`https://r.jina.ai/<url>`) for JS-rendered/SPA/Reddit pages."""
         jina_url = f"https://r.jina.ai/{url}"
         timeout = aiohttp.ClientTimeout(total=self.fetch_timeout)
@@ -294,16 +460,18 @@ class WebToolsService:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(jina_url, headers=headers) as resp:
                     if resp.status >= 400:
-                        return None, f"Jina Reader HTTP {resp.status}"
+                        return None, f"Jina Reader HTTP {resp.status}", []
                     text = await resp.text()
                     if not text or len(text.strip()) < 40:
-                        return None, "Jina Reader returned empty content"
-                    return text.strip(), None
+                        return None, "Jina Reader returned empty content", []
+                    cleaned = text.strip()
+                    images = _extract_images_from_markdown(cleaned, limit=6)
+                    return cleaned, None, images
         except Exception as exc:
-            return None, f"Jina Reader error: {exc}"
+            return None, f"Jina Reader error: {exc}", []
 
     async def fetch_url(self, url: str, max_chars: int | None = None) -> dict[str, Any]:
-        """Fetch and extract clean Markdown from a public URL using two-tier extraction."""
+        """Fetch and extract clean Markdown + image URLs from a public URL using two-tier extraction."""
         cleaned_url = (url or "").strip()
         is_valid, err_reason = await validate_public_url(cleaned_url)
         if not is_valid:
@@ -316,20 +484,21 @@ class WebToolsService:
         )
 
         text: str | None = None
+        images: list[str] = []
         source = ""
         tier1_err: str | None = None
         tier2_err: str | None = None
 
         if prefer_jina:
-            text, tier2_err = await self._fetch_tier2_jina(cleaned_url)
+            text, tier2_err, images = await self._fetch_tier2_jina(cleaned_url)
             if text:
                 source = "jina_reader"
             else:
-                text, tier1_err = await self._fetch_tier1_trafilatura(cleaned_url)
+                text, tier1_err, images = await self._fetch_tier1_trafilatura(cleaned_url)
                 if text:
                     source = "trafilatura"
         else:
-            text, tier1_err = await self._fetch_tier1_trafilatura(cleaned_url)
+            text, tier1_err, images = await self._fetch_tier1_trafilatura(cleaned_url)
             if text:
                 source = "trafilatura"
             else:
@@ -338,9 +507,10 @@ class WebToolsService:
                     cleaned_url,
                     tier1_err,
                 )
-                text, tier2_err = await self._fetch_tier2_jina(cleaned_url)
+                text, tier2_err, jina_images = await self._fetch_tier2_jina(cleaned_url)
                 if text:
                     source = "jina_reader"
+                    images = jina_images or images
 
         if not text:
             return {
@@ -352,10 +522,13 @@ class WebToolsService:
             }
 
         final_text, was_truncated = _truncate_text(text, limit)
-        return {
+        result: dict[str, Any] = {
             "url": cleaned_url,
             "source": source,
             "truncated": was_truncated,
             "char_count": len(final_text),
             "content": final_text,
         }
+        if images:
+            result["images"] = images
+        return result

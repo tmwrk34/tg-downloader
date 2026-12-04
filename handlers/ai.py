@@ -7,7 +7,7 @@ import re
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
-from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
 
 from filters.admin import is_chat_admin
 from services.munito import (
@@ -98,6 +98,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     user_id = message.from_user.id if message.from_user else None
     user_name = message.from_user.first_name if message.from_user else None
 
+    attached_images: list[dict[str, str]] = []
     try:
         async with keep_typing(active_bot, chat_id, action="typing"):
             reply_text = await bot.munito_service.generate_reply(
@@ -108,6 +109,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 chat_id=chat_id,
                 user_id=user_id,
                 user_name=user_name,
+                attached_images=attached_images,
             )
     except Exception as e:
         logger.exception("Munito AI generation failed")
@@ -133,6 +135,37 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 await safe_reply(message, raw_chunk)
             else:
                 await message.answer(raw_chunk)
+
+    if attached_images:
+        downloaded: list[tuple[bytes, str, str]] = []
+        for item in attached_images[:4]:
+            url = item.get("url") or ""
+            caption = item.get("caption") or ""
+            dl = await bot.munito_service.web_tools.download_image(url)
+            if dl:
+                downloaded.append((dl[0], dl[1], caption))
+
+        if len(downloaded) == 1:
+            img_bytes, fname, caption = downloaded[0]
+            try:
+                await message.answer_photo(
+                    photo=BufferedInputFile(img_bytes, filename=fname),
+                    caption=caption[:1024] if caption else None,
+                )
+            except Exception as e:
+                logger.warning("Failed to send attached AI photo: %s", e)
+        elif len(downloaded) > 1:
+            media = [
+                InputMediaPhoto(
+                    media=BufferedInputFile(img_bytes, filename=fname),
+                    caption=caption[:1024] if caption else None,
+                )
+                for img_bytes, fname, caption in downloaded
+            ]
+            try:
+                await message.answer_media_group(media=media)
+            except Exception as e:
+                logger.warning("Failed to send attached AI media group: %s", e)
 
 
 @ai_router.message(Command("ai", "munito", "grok", "assistant", "асистент"))

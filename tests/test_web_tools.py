@@ -124,7 +124,7 @@ async def test_fetch_url_tier1_success_and_truncation():
         patch.object(
             svc,
             "_fetch_tier1_trafilatura",
-            new=AsyncMock(return_value=(long_article, None)),
+            new=AsyncMock(return_value=(long_article, None, ["https://example.com/photo.jpg"])),
         ),
     ):
         res = await svc.fetch_url("https://example.com/article")
@@ -132,6 +132,7 @@ async def test_fetch_url_tier1_success_and_truncation():
     assert res["source"] == "trafilatura"
     assert res["truncated"] is True
     assert "Content truncated at 1200 characters" in res["content"]
+    assert res["images"] == ["https://example.com/photo.jpg"]
 
 
 @pytest.mark.asyncio
@@ -143,12 +144,14 @@ async def test_fetch_url_falls_back_to_jina_on_tier1_failure():
         patch.object(
             svc,
             "_fetch_tier1_trafilatura",
-            new=AsyncMock(return_value=(None, "HTTP 403")),
+            new=AsyncMock(return_value=(None, "HTTP 403", [])),
         ),
         patch.object(
             svc,
             "_fetch_tier2_jina",
-            new=AsyncMock(return_value=("# Clean Markdown Title\n\nBody text from Jina.", None)),
+            new=AsyncMock(
+                return_value=("# Clean Markdown Title\n\nBody text from Jina.", None, [])
+            ),
         ),
     ):
         res = await svc.fetch_url("https://example.com/protected")
@@ -160,8 +163,14 @@ async def test_fetch_url_falls_back_to_jina_on_tier1_failure():
 @pytest.mark.asyncio
 async def test_fetch_url_prefers_jina_for_reddit():
     svc = WebToolsService()
-    tier1_mock = AsyncMock(return_value=("unused", None))
-    tier2_mock = AsyncMock(return_value=("# Reddit Thread\n\nCool side project details.", None))
+    tier1_mock = AsyncMock(return_value=("unused", None, []))
+    tier2_mock = AsyncMock(
+        return_value=(
+            "# Reddit Thread\n\nCool side project details.",
+            None,
+            ["https://i.redd.it/example123.jpg"],
+        )
+    )
 
     with (
         patch("services.web_tools.validate_public_url", new=AsyncMock(return_value=(True, ""))),
@@ -174,6 +183,36 @@ async def test_fetch_url_prefers_jina_for_reddit():
     tier2_mock.assert_awaited_once()
     tier1_mock.assert_not_awaited()
     assert "Cool side project" in res["content"]
+    assert res["images"] == ["https://i.redd.it/example123.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_search_images_parses_searxng_images():
+    svc = WebToolsService(searxng_url="http://searxng:8080")
+    payload = {
+        "results": [
+            {
+                "title": "Cool Spheres",
+                "img_src": "https://cdn.example.com/spheres.jpg",
+                "url": "https://example.com/post",
+                "resolution": "1920x1080",
+            },
+            {
+                "title": "Favicon Skip",
+                "img_src": "https://example.com/favicon.ico",
+                "url": "https://example.com/",
+            },
+        ]
+    }
+    mock_session = _MockSession(_MockResponse(status=200, json_data=payload))
+
+    with patch("services.web_tools.aiohttp.ClientSession", return_value=mock_session):
+        res = await svc.search_images("massive spheres", max_results=5)
+
+    assert "error" not in res
+    assert res["result_count"] == 1
+    assert res["images"][0]["image_url"] == "https://cdn.example.com/spheres.jpg"
+    assert res["images"][0]["resolution"] == "1920x1080"
 
 
 @pytest.mark.asyncio

@@ -199,8 +199,8 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "fetch_url",
             "description": (
-                "Open and read a public web page URL (articles, Reddit posts, docs, news, etc.) and return clean Markdown text. "
-                "Always use this when a user shares or references a link."
+                "Open and read a public web page URL (articles, Reddit posts, docs, news, etc.) and return clean Markdown text "
+                "plus extracted image URLs found on the page. Always use this when a user shares or references a link."
             ),
             "parameters": {
                 "type": "object",
@@ -208,6 +208,54 @@ AI_TOOLS: list[dict[str, Any]] = [
                     "url": {
                         "type": "string",
                         "description": "The full http:// or https:// URL to fetch and read.",
+                    },
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_images",
+            "description": (
+                "Search the internet for images using SearXNG. Returns image URLs, titles, and resolutions. "
+                "Combine with `attach_image` to send found images directly into the Telegram chat."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Image search query string.",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum number of image results to return (1-10, default 5).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "attach_image",
+            "description": (
+                "Attach a public image URL (from `search_images` or `fetch_url`) to be sent directly as a photo in the Telegram chat "
+                "alongside your reply. Up to 4 images per reply."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Direct public http:// or https:// image URL to send.",
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Optional short caption for the photo.",
                     },
                 },
                 "required": ["url"],

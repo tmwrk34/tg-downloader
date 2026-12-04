@@ -22,6 +22,8 @@ def test_ai_tools_include_web_search_and_fetch_url():
     names = {t["function"]["name"] for t in AI_TOOLS}
     assert "web_search" in names
     assert "fetch_url" in names
+    assert "search_images" in names
+    assert "attach_image" in names
 
 
 def test_parse_json_object_handles_fences_and_plain():
@@ -241,4 +243,23 @@ async def test_munito_executes_web_search_and_fetch_url_tools():
     assert "SideProject" in messages[0]["content"]
     assert messages[1]["name"] == "fetch_url"
     assert "Post content" in messages[1]["content"]
+
+    attached: list[dict[str, str]] = []
+    await svc._execute_tool_calls(
+        [
+            {
+                "id": "call_img",
+                "function": {
+                    "name": "attach_image",
+                    "arguments": json.dumps(
+                        {"url": "https://i.redd.it/example.jpg", "caption": "Check this out"}
+                    ),
+                },
+            }
+        ],
+        messages,
+        chat_id=-1001,
+        attached_images=attached,
+    )
+    assert attached == [{"url": "https://i.redd.it/example.jpg", "caption": "Check this out"}]
     svc.close()

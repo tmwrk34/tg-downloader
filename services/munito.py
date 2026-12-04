@@ -13,6 +13,7 @@ import logging
 import sqlite3
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -736,6 +737,7 @@ class MunitoAIService(SQLiteWALService):
         chat_id: int | None = None,
         user_id: int | None = None,
         user_name: str | None = None,
+        attached_images: list[dict[str, str]] | None = None,
     ) -> None:
         """Evaluate requested tool calls (dice, memory, web search, URL fetch) and append outputs to `messages`."""
         target_chat_id = chat_id if chat_id is not None else 0
@@ -947,6 +949,27 @@ class MunitoAIService(SQLiteWALService):
             elif func_name == "fetch_url":
                 target_url = str(args.get("url") or "").strip()
                 tool_output = await self.web_tools.fetch_url(url=target_url)
+
+            elif func_name == "search_images":
+                query = str(args.get("query") or "").strip()
+                raw_max = args.get("max_results", 5)
+                try:
+                    max_res = int(raw_max)
+                except (TypeError, ValueError):
+                    max_res = 5
+                tool_output = await self.web_tools.search_images(query=query, max_results=max_res)
+
+            elif func_name == "attach_image":
+                img_url = str(args.get("url") or "").strip()
+                caption = str(args.get("caption") or "").strip()
+                if not img_url.startswith(("http://", "https://")):
+                    tool_output = {"error": "Image URL must start with http:// or https://."}
+                elif attached_images is not None and len(attached_images) >= 4:
+                    tool_output = {"error": "Maximum of 4 attached images per reply reached."}
+                else:
+                    if attached_images is not None:
+                        attached_images.append({"url": img_url, "caption": caption})
+                    tool_output = {"status": "attached", "url": img_url}
             else:
                 continue
 
@@ -969,6 +992,7 @@ class MunitoAIService(SQLiteWALService):
         chat_id: int | None = None,
         user_id: int | None = None,
         user_name: str | None = None,
+        attached_images: list[dict[str, str]] | None = None,
     ) -> str:
         """
         Generate completion from Munito AI with optional referenced text or image context.
@@ -990,7 +1014,13 @@ class MunitoAIService(SQLiteWALService):
             if cfg.system_prompt:
                 system_prompt = cfg.system_prompt
 
-        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+        now_utc = datetime.now(UTC)
+        current_dt_block = (
+            f"<current_datetime>{now_utc.strftime('%Y-%m-%d %H:%M UTC (%A)')}</current_datetime>"
+        )
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": f"{system_prompt}\n\n{current_dt_block}"}
+        ]
 
         if chat_id is not None and cfg is not None and cfg.context_size > 0:
             history = await self.get_chat_history(chat_id, limit=cfg.context_size)
@@ -1117,7 +1147,7 @@ class MunitoAIService(SQLiteWALService):
             message_obj = choices[0].get("message") or {}
             tool_calls = message_obj.get("tool_calls") or []
 
-            max_tool_rounds = 3
+            max_tool_rounds = 5
             for round_idx in range(max_tool_rounds):
                 if not tool_calls:
                     break
@@ -1134,6 +1164,7 @@ class MunitoAIService(SQLiteWALService):
                     chat_id=chat_id,
                     user_id=user_id,
                     user_name=user_name,
+                    attached_images=attached_images,
                 )
 
                 followup_payload = dict(payload)
