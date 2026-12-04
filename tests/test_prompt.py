@@ -325,7 +325,7 @@ async def test_prompt_command_reply_to_message_and_doc(tmp_path: Path):
         with (
             patch("handlers.ai.bot.munito_service", svc),
             patch(
-                "handlers.ai.download_telegram_file_id",
+                "handlers.ai_prompt.download_telegram_file_id",
                 return_value=b"Prompt loaded from document file!",
             ),
             patch.object(Message, "reply", new_callable=AsyncMock) as mock_reply,

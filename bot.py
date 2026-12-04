@@ -170,6 +170,7 @@ async def main() -> None:
     try:
         await dp.start_polling(bot)
     finally:
+        await munito_service.aclose()
         await games_web_server.stop()
 
 

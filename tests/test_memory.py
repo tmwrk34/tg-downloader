@@ -282,7 +282,7 @@ async def test_agentic_memory_tool_calls(tmp_path: Path):
     assert {
         "roll_dice",
         "remember_fact",
-        "update_user_dossier",
+        "manage_user_dossier",
         "forget_fact",
         "search_tavern_archives",
     }.issubset(tool_names)

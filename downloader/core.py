@@ -132,10 +132,13 @@ def sanitize_filename(name: str, max_bytes: int = 180) -> str:
 class MediaDownloaderCore:
     """Core asynchronous media downloader using yt-dlp."""
 
-    def __init__(self, download_dir: Path | str = "./downloads") -> None:
+    def __init__(
+        self, download_dir: Path | str = "./downloads", cleanup_stale: bool = True
+    ) -> None:
         self.download_dir = Path(download_dir).resolve()
         self.download_dir.mkdir(parents=True, exist_ok=True)
-        self._cleanup_stale_jobs()
+        if cleanup_stale:
+            self._cleanup_stale_jobs()
 
     def _cleanup_stale_jobs(self) -> None:
         """Purge any orphaned job_* directories left over from previous interrupted runs."""

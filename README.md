@@ -120,6 +120,7 @@ uv run python bot.py
 | `MUNITO_API_KEY` | — | API key for Munito AI assistant |
 | `MUNITO_MODEL` | `deepseek-ai/deepseek-v4.1-flash-1017` | Default LLM/Vision model |
 | `MUNITO_BASE_URL` | `https://api.munito.ai/inference/v1` | OpenAI-compatible inference base URL |
+| `MUNITO_SERVICE_TIER` | `flex` | Munito service tier (`flex` with automatic `standard` fallback on 503) |
 | `MUNITO_SYSTEM_PROMPT` | `prompts/system_prompt.txt` | Optional env override for system prompt |
 | `MUNITO_MAX_TOOL_ROUNDS` | `60` | Hard cap on agentic tool-calling rounds (`1–60`) |
 | `SEARXNG_URL` | `http://searxng:8080` | Self-hosted SearXNG endpoint |

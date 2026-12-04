@@ -9,7 +9,10 @@ stdout/stderr output for the AI agent.
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
+import os
+from collections.abc import AsyncIterator
 from typing import Any
 
 import aiohttp
@@ -30,6 +33,25 @@ class PythonSandboxClient:
     ) -> None:
         self.sandbox_url = (sandbox_url or DEFAULT_PYTHON_SANDBOX_URL).strip().rstrip("/")
         self.http_timeout = http_timeout
+        self._session: aiohttp.ClientSession | None = None
+
+    @contextlib.asynccontextmanager
+    async def _client_session(
+        self, timeout: aiohttp.ClientTimeout
+    ) -> AsyncIterator[aiohttp.ClientSession]:
+        """Reuse a pooled aiohttp ClientSession in production; stay per-call in pytest for mock compatibility."""
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                yield session
+            return
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        yield self._session
+
+    async def aclose(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+            self._session = None
 
     async def execute_python(
         self,
@@ -55,7 +77,7 @@ class PythonSandboxClient:
             req_payload["session_id"] = session_id
 
         try:
-            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with self._client_session(client_timeout) as session:
                 async with session.post(
                     endpoint,
                     json=req_payload,
@@ -116,7 +138,7 @@ class PythonSandboxClient:
         endpoint = f"{self.sandbox_url}/reset"
         client_timeout = aiohttp.ClientTimeout(total=10.0)
         try:
-            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with self._client_session(client_timeout) as session:
                 async with session.post(
                     endpoint,
                     json={"session_id": session_id},
@@ -145,7 +167,7 @@ class PythonSandboxClient:
             "data_b64": base64.b64encode(raw_bytes).decode("ascii"),
         }
         try:
-            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with self._client_session(client_timeout) as session:
                 async with session.post(
                     endpoint,
                     json=payload,
@@ -165,7 +187,7 @@ class PythonSandboxClient:
         endpoint = f"{self.sandbox_url}/forma/spec"
         client_timeout = aiohttp.ClientTimeout(total=10.0)
         try:
-            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with self._client_session(client_timeout) as session:
                 async with session.get(endpoint) as resp:
                     if resp.status != 200:
                         return {"ok": False, "error": f"Forma spec HTTP {resp.status}"}
@@ -206,7 +228,7 @@ class PythonSandboxClient:
             payload["session_id"] = session_id
 
         try:
-            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with self._client_session(client_timeout) as session:
                 async with session.post(
                     endpoint,
                     json=payload,

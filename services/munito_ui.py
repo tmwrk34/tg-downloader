@@ -13,6 +13,7 @@ from typing import Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from services.prompt import DEFAULT_SYSTEM_PROMPT as DEFAULT_SYSTEM_PROMPT
+from services.tts import DEFAULT_TTS_VOICE
 
 AI_TOOLS: list[dict[str, Any]] = [
     {
@@ -64,34 +65,6 @@ AI_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["subject", "fact"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "update_user_dossier",
-            "description": (
-                "Add, replace, or update a personal trait, hobby, preference, nickname, or role in the Tavern Dossier for a specific chat member."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "user_name": {
-                        "type": "string",
-                        "description": "Display name or @username of the chat member.",
-                    },
-                    "trait_or_note": {
-                        "type": "string",
-                        "description": "Concise trait or fact about this user (e.g. 'Грає за паладина в D&D', 'Пише на Python та Rust').",
-                    },
-                    "action": {
-                        "type": "string",
-                        "enum": ["add", "replace", "delete"],
-                        "description": "Optional action: 'add' (default), 'replace' (overwrites all traits with this note), or 'delete' (removes matching trait).",
-                    },
-                },
-                "required": ["user_name", "trait_or_note"],
             },
         },
     },
@@ -376,6 +349,34 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_voice",
+            "description": (
+                "Synthesize spoken text into a Telegram voice message (OGG/Opus) using the chat's selected neural TTS voice. "
+                "Use whenever the user asks you to say something out loud, read a joke/toast/poem/reply as a voice message, or reply with voice."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "The exact text to speak aloud (plain natural speech, max 1500 chars).",
+                    },
+                    "rate": {
+                        "type": "string",
+                        "description": "Optional speaking speed adjustment, e.g. '+15%' (faster) or '-10%' (slower). Default '+0%'.",
+                    },
+                    "pitch": {
+                        "type": "string",
+                        "description": "Optional voice pitch adjustment, e.g. '+5Hz' or '-5Hz'. Default '+0Hz'.",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
@@ -402,6 +403,7 @@ class AIChatConfig:
     reasoning_effort: str = "low"
     context_mode: str = "mentions"  # "mentions" | "all"
     context_size: int = 10  # number of recent messages to inject (0 = disabled)
+    tts_voice: str = DEFAULT_TTS_VOICE
 
 
 @dataclass(frozen=True)

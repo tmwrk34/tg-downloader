@@ -2,10 +2,8 @@
 Hybrid Long-Term Memory Engine for Munito AI.
 
 Combines:
-1. Multilingual 384-d embeddings (ONNX `fastembed` when installed, with a fast
-   deterministic multilingual subword/stem + character n-gram projection engine).
-2. SQLite WAL + FTS5 BM25 lexical index + dense vector cosine similarity
-   (with optional LanceDB table synchronization when `lancedb` is installed).
+1. Multilingual 384-d deterministic morphological subword + character n-gram embeddings.
+2. SQLite WAL + FTS5 BM25 lexical index + dense vector cosine similarity.
 3. Smart Noise Gate and Episodic Chunking for group chat conversations.
 4. Structured User Dossiers (`ai_user_dossiers`) and Tavern Lore (`ai_memories`).
 5. Cosine deduplication (`similarity > 0.90`) and strict token budget formatting.
@@ -14,11 +12,9 @@ Combines:
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import logging
 import math
-import os
 import re
 import sqlite3
 import threading
@@ -202,47 +198,22 @@ def _hash_feature_secondary(feature: str) -> tuple[int, float]:
 
 class HybridEmbedder:
     """
-    Produces 384-dimensional L2-normalized float32 embeddings.
-    Uses ONNX `fastembed` (`paraphrase-multilingual-MiniLM-L12-v2`) when installed and enabled,
-    with an instant, zero-dependency multilingual morphological subword + n-gram embedder fallback.
+    Produces 384-dimensional L2-normalized float32 embeddings using a fast,
+    zero-dependency multilingual morphological subword + character n-gram embedder.
     """
 
     def __init__(self, use_fastembed: bool | None = None) -> None:
-        self._fastembed_model: Any = None
-        if use_fastembed is None:
-            env_flag = os.getenv("MUNITO_USE_FASTEMBED", "auto").strip().lower()
-            use_fastembed = env_flag in ("1", "true", "yes")
-
-        if use_fastembed and importlib.util.find_spec("fastembed") is not None:
-            try:
-                from fastembed import TextEmbedding
-
-                self._fastembed_model = TextEmbedding(
-                    model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-                )
-                logger.info("Loaded ONNX fastembed multilingual embedding model.")
-            except Exception as e:
-                logger.warning("Failed to load fastembed model, using built-in embedder: %s", e)
-                self._fastembed_model = None
+        # Retained parameter for backwards compatibility; built-in subword embedder is always used.
+        _ = use_fastembed
 
     @property
     def backend_name(self) -> str:
-        return "fastembed-onnx" if self._fastembed_model is not None else "multilingual-subword-384"
+        return "multilingual-subword-384"
 
     def embed(self, text: str) -> np.ndarray:
         """Compute a 384-dimensional L2-normalized float32 vector for `text`."""
         if not text or not text.strip():
             return np.zeros(EMBEDDING_DIM, dtype=np.float32)
-
-        if self._fastembed_model is not None:
-            try:
-                vecs = list(self._fastembed_model.embed([text]))
-                if vecs:
-                    arr = np.asarray(vecs[0], dtype=np.float32)
-                    norm = float(np.linalg.norm(arr))
-                    return arr / norm if norm > 1e-8 else arr
-            except Exception as e:
-                logger.debug("fastembed inference error, falling back: %s", e)
 
         return self._embed_subword(text)
 
@@ -357,11 +328,9 @@ class HybridMemoryManager:
         self.episode_chunk_size = episode_chunk_size
         self.episode_max_gap_seconds = episode_max_gap_seconds
         self._episode_buffers: dict[int, list[_BufferedTurn]] = {}
-        self._lance_db: Any = None
         self._db_path = str(db_path) if db_path else ":memory:"
 
         self._init_tables()
-        self._init_optional_lancedb()
 
     def _init_tables(self) -> None:
         with self._lock:
@@ -435,21 +404,6 @@ class HybridMemoryManager:
                 "CREATE INDEX IF NOT EXISTS idx_ai_style_chat ON ai_chat_style (chat_id, created_at DESC);"
             )
             self._conn.commit()
-
-    def _init_optional_lancedb(self) -> None:
-        """Initialize optional LanceDB directory alongside SQLite DB when `lancedb` is installed."""
-        if self._db_path == ":memory:" or importlib.util.find_spec("lancedb") is None:
-            return
-        try:
-            import lancedb
-
-            lance_dir = Path(self._db_path).resolve().parent / "lancedb"
-            lance_dir.mkdir(parents=True, exist_ok=True)
-            self._lance_db = lancedb.connect(str(lance_dir))
-            logger.info("Connected to embedded LanceDB at %s", lance_dir)
-        except Exception as e:
-            logger.debug("Optional LanceDB initialization skipped: %s", e)
-            self._lance_db = None
 
     def add_memory(
         self,
@@ -1673,6 +1627,8 @@ class HybridMemoryManager:
         max_style_chars: int = 400,
         max_events_chars: int = 500,
         max_memories_chars: int = 800,
+        include_style: bool = True,
+        include_retrieved: bool = True,
     ) -> str:
         """
         Build the dynamic XML memory injection block:
@@ -1682,24 +1638,25 @@ class HybridMemoryManager:
         """
         sections: list[str] = []
 
-        # 1. Chat Style & Vernacular Pearls (Real quotes & speech patterns from regulars)
-        style_samples = self.get_chat_style_samples(chat_id, limit=6)
-        if style_samples:
-            style_lines: list[str] = []
-            used_chars = 0
-            for s in style_samples:
-                line = f'- [{s["user_name"]}]: "{s["phrase"]}"'
-                if used_chars + len(line) > max_style_chars and style_lines:
-                    break
-                style_lines.append(line)
-                used_chars += len(line) + 1
-            if style_lines:
-                sections.append(
-                    "<chat_vernacular_and_style>\n"
-                    "Characteristic speech patterns, humor, and quotes from chat regulars (adopt this tone, slang, vocabulary, and conciseness):\n"
-                    + "\n".join(style_lines)
-                    + "\n</chat_vernacular_and_style>"
-                )
+        # 1. Chat Style & Vernacular Pearls (skipped when StyleProfilerService already provides <chat_style_profile>)
+        if include_style:
+            style_samples = self.get_chat_style_samples(chat_id, limit=6)
+            if style_samples:
+                style_lines: list[str] = []
+                used_chars = 0
+                for s in style_samples:
+                    line = f'- [{s["user_name"]}]: "{s["phrase"]}"'
+                    if used_chars + len(line) > max_style_chars and style_lines:
+                        break
+                    style_lines.append(line)
+                    used_chars += len(line) + 1
+                if style_lines:
+                    sections.append(
+                        "<chat_vernacular_and_style>\n"
+                        "Characteristic speech patterns, humor, and quotes from chat regulars (adopt this tone, slang, vocabulary, and conciseness):\n"
+                        + "\n".join(style_lines)
+                        + "\n</chat_vernacular_and_style>"
+                    )
 
         # 2. Recent Chat Events & Topics (What regulars recently discussed)
         recent_events = self.get_recent_events(chat_id, limit=2)
@@ -1758,30 +1715,31 @@ class HybridMemoryManager:
                     "<user_dossiers>\n" + "\n".join(dossier_lines) + "\n</user_dossiers>"
                 )
 
-        # 5. Hybrid RAG Retrieved Memories (Top-3 with score >= DEFAULT_RAG_MIN_SCORE, excluding already shown)
-        shown_ids = {item.id for item in lore_items} | {ev.id for ev in recent_events}
-        retrieved = self.search_memories(
-            chat_id,
-            query=query,
-            top_k=3,
-            min_score=DEFAULT_RAG_MIN_SCORE,
-            exclude_exact=query,
-        )
-        filtered_retrieved = [m for m in retrieved if m.id not in shown_ids]
-        if filtered_retrieved:
-            mem_lines: list[str] = []
-            used_chars = 0
-            for m in filtered_retrieved:
-                prefix = f"[{m.category}: {m.subject}] " if m.subject else f"[{m.category}] "
-                line = f"- {prefix}{m.content}"
-                if used_chars + len(line) > max_memories_chars and mem_lines:
-                    break
-                mem_lines.append(line)
-                used_chars += len(line) + 1
-            if mem_lines:
-                sections.append(
-                    "<retrieved_memories>\n" + "\n".join(mem_lines) + "\n</retrieved_memories>"
-                )
+        # 5. Hybrid RAG Retrieved Memories (skipped when Mem0 already returned long-term memories)
+        if include_retrieved:
+            shown_ids = {item.id for item in lore_items} | {ev.id for ev in recent_events}
+            retrieved = self.search_memories(
+                chat_id,
+                query=query,
+                top_k=3,
+                min_score=DEFAULT_RAG_MIN_SCORE,
+                exclude_exact=query,
+            )
+            filtered_retrieved = [m for m in retrieved if m.id not in shown_ids]
+            if filtered_retrieved:
+                mem_lines: list[str] = []
+                used_chars = 0
+                for m in filtered_retrieved:
+                    prefix = f"[{m.category}: {m.subject}] " if m.subject else f"[{m.category}] "
+                    line = f"- {prefix}{m.content}"
+                    if used_chars + len(line) > max_memories_chars and mem_lines:
+                        break
+                    mem_lines.append(line)
+                    used_chars += len(line) + 1
+                if mem_lines:
+                    sections.append(
+                        "<retrieved_memories>\n" + "\n".join(mem_lines) + "\n</retrieved_memories>"
+                    )
 
         return "\n".join(sections)
 

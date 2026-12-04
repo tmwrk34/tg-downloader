@@ -1235,3 +1235,38 @@ async def test_generate_reply_model_fallback_on_429(tmp_path):
     assert first_model != second_model
     assert third_model == second_model
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_munito_auto_routes_vision_from_text_only_model(tmp_path: Path):
+    from services.munito import VISION_CAPABLE_MODELS
+
+    db_file = tmp_path / "test_vision_route.db"
+    svc = MunitoAIService(api_key="test_key", db_path=db_file)
+    await svc.update_chat_config(-1005, model="deepseek-ai/deepseek-v4-flash")
+
+    mock_ok = AsyncMock()
+    mock_ok.status = 200
+    mock_ok.json.return_value = {
+        "choices": [{"message": {"role": "assistant", "content": "I see a cat!"}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+    mock_ok.__aenter__.return_value = mock_ok
+
+    mock_session = AsyncMock()
+    mock_session.post = MagicMock(return_value=mock_ok)
+    mock_session.__aenter__.return_value = mock_session
+
+    with patch("aiohttp.ClientSession", return_value=mock_session):
+        reply = await svc.generate_reply(
+            prompt="What is on this photo?",
+            image_bytes=b"\xff\xd8\xff\xe0fakejpeg",
+            chat_id=-1005,
+            allow_fallback=True,
+        )
+
+    assert reply == "I see a cat!"
+    assert mock_session.post.call_count == 1
+    used_model = mock_session.post.call_args[1]["json"]["model"]
+    assert used_model in VISION_CAPABLE_MODELS
+    svc.close()

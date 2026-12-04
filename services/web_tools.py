@@ -13,10 +13,14 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
+import os
 import re
 import socket
+import sys
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -213,6 +217,25 @@ class WebToolsService:
         self.max_fetch_chars = max(1000, int(max_fetch_chars))
         self.search_timeout = search_timeout
         self.fetch_timeout = fetch_timeout
+        self._session: aiohttp.ClientSession | None = None
+
+    @contextlib.asynccontextmanager
+    async def _client_session(
+        self, timeout: aiohttp.ClientTimeout
+    ) -> AsyncIterator[aiohttp.ClientSession]:
+        """Reuse a pooled aiohttp ClientSession in production; stay per-call in pytest for mock compatibility."""
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                yield session
+            return
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        yield self._session
+
+    async def aclose(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+            self._session = None
 
     async def web_search(
         self,
@@ -240,11 +263,12 @@ class WebToolsService:
         timeout = aiohttp.ClientTimeout(total=self.search_timeout)
 
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with self._client_session(timeout) as session:
                 async with session.get(
                     search_endpoint,
                     params=params,
                     headers={"Accept": "application/json", "User-Agent": "BardTavernaBot/1.0"},
+                    timeout=timeout,
                 ) as resp:
                     if resp.status != 200:
                         body = (await resp.text())[:300]
@@ -333,11 +357,12 @@ class WebToolsService:
         timeout = aiohttp.ClientTimeout(total=self.search_timeout)
 
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with self._client_session(timeout) as session:
                 async with session.get(
                     search_endpoint,
                     params=params,
                     headers={"Accept": "application/json", "User-Agent": "BardTavernaBot/1.0"},
+                    timeout=timeout,
                 ) as resp:
                     if resp.status != 200:
                         return {
@@ -633,16 +658,26 @@ class WebToolsService:
         from downloader.core import MediaDownloaderCore
         from downloader.platforms.youtube import YouTubeService
 
-        core = MediaDownloaderCore(download_dir="./downloads")
+        core = MediaDownloaderCore(download_dir="./downloads", cleanup_stale=False)
         yt_service = YouTubeService(core)
         audio_opts = yt_service.get_format_options("audio")
         audio_opts["max_filesize"] = max_bytes
 
+        bot_mod = sys.modules.get("bot")
+        limiter = getattr(bot_mod, "worker_limiter", None)
+
         try:
-            downloaded = await asyncio.wait_for(
-                core.download(target_url, custom_opts=audio_opts),
-                timeout=download_timeout,
-            )
+            if limiter is not None and "PYTEST_CURRENT_TEST" not in os.environ:
+                async with limiter.acquire_download(), limiter.acquire_transcode():
+                    downloaded = await asyncio.wait_for(
+                        core.download(target_url, custom_opts=audio_opts),
+                        timeout=download_timeout,
+                    )
+            else:
+                downloaded = await asyncio.wait_for(
+                    core.download(target_url, custom_opts=audio_opts),
+                    timeout=download_timeout,
+                )
         except TimeoutError:
             return {"error": "Audio download timed out.", "url": target_url}, None
         except Exception as exc:

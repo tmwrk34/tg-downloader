@@ -10,6 +10,7 @@ requires-python = ">=3.13"
 dependencies = [
     "aiogram>=3.31.0",
     "curl-cffi>=0.16.0",
+    "edge-tts>=7.4.2",
     "mem0ai>=2.2.1",
     "numpy>=1.26.0",
     "pillow>=10.0.0",
