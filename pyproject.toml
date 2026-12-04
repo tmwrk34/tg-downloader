@@ -1,7 +1,7 @@
 [project]
 name = "tg-downloader"
-version = "0.1.0"
-description = "A Telegram bot for downloading media"
+version = "1.0.0"
+description = "All-in-one self-hosted Telegram bot for media downloading, AI assistant, voice/2.5D video notes, sandboxed Python/3D CAD, and tavern games"
 readme = "README.md"
 authors = [
     { name = "An Paranoid", email = "annnparanoid@gmail.com" }
