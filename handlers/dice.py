@@ -11,7 +11,10 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InlineQuery,
+    InlineQueryResult,
     InlineQueryResultArticle,
+    InlineQueryResultGif,
+    InlineQueryResultPhoto,
     InputTextMessageContent,
     Message,
 )
@@ -128,6 +131,117 @@ async def secret_roll_callback_handler(callback_query: CallbackQuery) -> None:
         )
 
 
+_IMAGE_SEARCH_PREFIXES = frozenset(
+    {"pic", "img", "image", "photo", "фото", "картинка", "пошук", "поиск"}
+)
+_GIF_SEARCH_PREFIXES = frozenset({"gif", "гіф", "гиф"})
+
+
+def _parse_inline_media_query(query: str) -> tuple[str | None, str]:
+    """
+    Check if an inline query starts with a media-search prefix (e.g. `pic cats`, `gif dance`).
+    Returns `(mode, search_term)` where `mode` is `"photo"`, `"gif"`, or `None`.
+    """
+    parts = query.strip().split(maxsplit=1)
+    if not parts:
+        return None, ""
+    head = parts[0].lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if head in _IMAGE_SEARCH_PREFIXES:
+        return "photo", rest
+    if head in _GIF_SEARCH_PREFIXES:
+        return "gif", rest
+    return None, ""
+
+
+def _is_valid_telegram_media_url(url: str) -> bool:
+    if not url or len(url) > 2048 or any(ch.isspace() for ch in url):
+        return False
+    low = url.lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    path_only = low.split("?", 1)[0].split("#", 1)[0]
+    if path_only.endswith((".svg", ".ico", ".webp", ".avif", ".bmp")):
+        return False
+    return True
+
+
+async def _build_inline_image_results(mode: str, search_term: str) -> list[InlineQueryResult]:
+    """Query local SearXNG via WebToolsService and build Telegram inline photo/GIF gallery items."""
+    if not search_term:
+        label = "GIF" if mode == "gif" else "Image"
+        example = "gif cat" if mode == "gif" else "pic cyberpunk city"
+        return [
+            InlineQueryResultArticle(
+                id=f"hint_{mode}",
+                title=f"🖼 {label} Search — enter a query",
+                description=f"Example: {example}",
+                input_message_content=InputTextMessageContent(
+                    message_text=f"🖼 Type a query after `{mode}`, e.g. `{example}`",
+                ),
+            )
+        ]
+
+    effective_query = (
+        search_term if mode != "gif" or "gif" in search_term.lower() else f"{search_term} gif"
+    )
+    data = await bot.munito_service.web_tools.search_images(effective_query, max_results=20)
+    if "error" in data:
+        return [
+            InlineQueryResultArticle(
+                id="img_search_err",
+                title="⚠️ Image search failed",
+                description=str(data["error"])[:120],
+                input_message_content=InputTextMessageContent(
+                    message_text=f"⚠️ Image search error: {data['error']}",
+                ),
+            )
+        ]
+
+    results: list[InlineQueryResult] = []
+    for idx, item in enumerate(data.get("images") or []):
+        img_url = str(item.get("image_url") or "").strip()
+        thumb_url = str(item.get("thumbnail_url") or "").strip()
+        if not _is_valid_telegram_media_url(img_url):
+            continue
+        if not _is_valid_telegram_media_url(thumb_url):
+            thumb_url = img_url
+        title = str(item.get("title") or search_term).strip()[:100]
+        path_low = img_url.lower().split("?", 1)[0]
+        res_id = f"{mode}_{idx}_{uuid.uuid4().hex[:8]}"
+        if path_low.endswith(".gif"):
+            results.append(
+                InlineQueryResultGif(
+                    id=res_id,
+                    gif_url=img_url,
+                    thumbnail_url=thumb_url,
+                    title=title,
+                )
+            )
+        else:
+            results.append(
+                InlineQueryResultPhoto(
+                    id=res_id,
+                    photo_url=img_url,
+                    thumbnail_url=thumb_url,
+                    title=title,
+                )
+            )
+
+    if not results:
+        return [
+            InlineQueryResultArticle(
+                id="img_search_empty",
+                title=f"🔍 Nothing found for '{search_term[:40]}'",
+                description="Try different keywords.",
+                input_message_content=InputTextMessageContent(
+                    message_text=f"🔍 No images found for: {search_term}",
+                ),
+            )
+        ]
+    return results
+
+
 @dice_router.inline_query()
 async def inline_dice_handler(inline_query: InlineQuery) -> None:
     query = inline_query.query.strip()
@@ -136,13 +250,33 @@ async def inline_dice_handler(inline_query: InlineQuery) -> None:
     username = inline_query.from_user.username if inline_query.from_user else "unknown"
 
     logger.info(
-        "Received inline dice query from user %s (@%s): '%s'",
+        "Received inline query from user %s (@%s): '%s'",
         user_id,
         username,
         query,
     )
 
-    results: list[InlineQueryResultArticle] = []
+    results: list[InlineQueryResult] = []
+    media_mode, media_term = _parse_inline_media_query(query)
+
+    if media_mode is not None:
+        results = await _build_inline_image_results(media_mode, media_term)
+        try:
+            await inline_query.answer(results=results, cache_time=15, is_personal=True)
+        except Exception as err:
+            logger.warning("Inline media answer failed (%s), sending fallback notice", err)
+            fallback = [
+                InlineQueryResultArticle(
+                    id="img_answer_err",
+                    title="⚠️ Could not load image previews",
+                    description="Try refining your search query.",
+                    input_message_content=InputTextMessageContent(
+                        message_text=f"⚠️ Could not load image previews for: {media_term}",
+                    ),
+                )
+            ]
+            await inline_query.answer(results=fallback, cache_time=5, is_personal=True)
+        return
 
     if not query:
         presets = [

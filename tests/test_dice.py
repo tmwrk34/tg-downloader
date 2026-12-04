@@ -493,3 +493,73 @@ async def test_dice_command_and_secret_roll_handlers():
         await natural_dice_handler(msg_group, dice_expr="1d20", is_secret=True)
         assert mock_reply.await_count == 1
         assert "Secret Roll made by" in mock_reply.call_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_inline_image_and_gif_search():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from aiogram.types import InlineQuery, InlineQueryResultGif, InlineQueryResultPhoto
+
+    from handlers.dice import _parse_inline_media_query, inline_dice_handler
+
+    assert _parse_inline_media_query("pic cyberpunk city") == ("photo", "cyberpunk city")
+    assert _parse_inline_media_query("фото котики") == ("photo", "котики")
+    assert _parse_inline_media_query("gif dance") == ("gif", "dance")
+    assert _parse_inline_media_query("pic") == ("photo", "")
+    assert _parse_inline_media_query("2d6+3") == (None, "")
+
+    user = User(id=42, is_bot=False, first_name="Tester", username="tester")
+    mock_web_tools = MagicMock()
+    mock_web_tools.search_images = AsyncMock(
+        return_value={
+            "query": "cyberpunk",
+            "result_count": 3,
+            "images": [
+                {
+                    "title": "Neon Street",
+                    "image_url": "https://cdn.example.com/neon.jpg",
+                    "thumbnail_url": "https://cdn.example.com/neon_thumb.jpg",
+                },
+                {
+                    "title": "Animated Rain",
+                    "image_url": "https://cdn.example.com/rain.gif",
+                    "thumbnail_url": "https://cdn.example.com/rain_thumb.jpg",
+                },
+                {
+                    "title": "Unsupported WebP",
+                    "image_url": "https://cdn.example.com/skip.webp",
+                },
+            ],
+        }
+    )
+    mock_munito = MagicMock(web_tools=mock_web_tools)
+
+    iq = InlineQuery(id="iq1", from_user=user, query="pic cyberpunk", offset="")
+    with (
+        patch("handlers.dice.bot.munito_service", mock_munito, create=True),
+        patch.object(InlineQuery, "answer", new_callable=AsyncMock) as mock_answer,
+    ):
+        await inline_dice_handler(iq)
+        mock_web_tools.search_images.assert_awaited_once_with("cyberpunk", max_results=20)
+        mock_answer.assert_awaited_once()
+        results = mock_answer.call_args.kwargs["results"]
+        assert len(results) == 2
+        assert isinstance(results[0], InlineQueryResultPhoto)
+        assert results[0].photo_url == "https://cdn.example.com/neon.jpg"
+        assert results[0].thumbnail_url == "https://cdn.example.com/neon_thumb.jpg"
+        assert isinstance(results[1], InlineQueryResultGif)
+        assert results[1].gif_url == "https://cdn.example.com/rain.gif"
+
+    # Empty prefix shows usage hint without calling SearXNG
+    mock_web_tools.search_images.reset_mock()
+    iq_hint = InlineQuery(id="iq2", from_user=user, query="pic", offset="")
+    with (
+        patch("handlers.dice.bot.munito_service", mock_munito, create=True),
+        patch.object(InlineQuery, "answer", new_callable=AsyncMock) as mock_answer,
+    ):
+        await inline_dice_handler(iq_hint)
+        mock_web_tools.search_images.assert_not_awaited()
+        results = mock_answer.call_args.kwargs["results"]
+        assert len(results) == 1
+        assert "Image Search" in results[0].title

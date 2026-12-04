@@ -225,7 +225,7 @@ class WebToolsService:
         if not q:
             return {"error": "Search query cannot be empty."}
 
-        limit = max(1, min(int(max_results or 5), 10))
+        limit = max(1, min(int(max_results or 5), 30))
         params: dict[str, str] = {
             "q": q,
             "format": "json",
@@ -321,7 +321,7 @@ class WebToolsService:
         if not q:
             return {"error": "Image search query cannot be empty."}
 
-        limit = max(1, min(int(max_results or 5), 10))
+        limit = max(1, min(int(max_results or 5), 30))
         params = {
             "q": q,
             "format": "json",
@@ -362,11 +362,14 @@ class WebToolsService:
             if not img_url or img_url in seen or not _is_useful_image_url(img_url):
                 continue
             seen.add(img_url)
+            thumb_url = str(item.get("thumbnail_src") or "").strip()
             entry: dict[str, str] = {
                 "title": str(item.get("title") or "").strip(),
                 "image_url": img_url,
                 "source_url": str(item.get("url") or "").strip(),
             }
+            if thumb_url.startswith(("http://", "https://")):
+                entry["thumbnail_url"] = thumb_url
             if item.get("resolution"):
                 entry["resolution"] = str(item["resolution"])
             images.append(entry)
