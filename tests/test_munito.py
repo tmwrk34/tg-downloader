@@ -1191,28 +1191,46 @@ async def test_generate_reply_model_fallback_on_429(tmp_path):
     mock_429 = AsyncMock()
     mock_429.status = 429
     mock_429.headers = {}
+    mock_429.text.return_value = (
+        "The daily free limit of deepseek-ai/deepseek-v4.1-flash-1017 is reached. "
+        "It resets at 2099-12-05 00:00 UTC. Add credits to continue now."
+    )
     mock_429.__aenter__.return_value = mock_429
 
-    mock_ok = AsyncMock()
-    mock_ok.status = 200
-    mock_ok.json.return_value = {
-        "choices": [{"message": {"role": "assistant", "content": "Fallback reply works!"}}],
+    mock_ok1 = AsyncMock()
+    mock_ok1.status = 200
+    mock_ok1.json.return_value = {
+        "choices": [{"message": {"role": "assistant", "content": "Fallback reply 1!"}}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     }
-    mock_ok.__aenter__.return_value = mock_ok
+    mock_ok1.__aenter__.return_value = mock_ok1
+
+    mock_ok2 = AsyncMock()
+    mock_ok2.status = 200
+    mock_ok2.json.return_value = {
+        "choices": [{"message": {"role": "assistant", "content": "Fallback reply 2!"}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+    mock_ok2.__aenter__.return_value = mock_ok2
 
     mock_session = AsyncMock()
-    mock_session.post = MagicMock(side_effect=[mock_429, mock_ok])
+    mock_session.post = MagicMock(side_effect=[mock_429, mock_ok1, mock_ok2])
     mock_session.__aenter__.return_value = mock_session
 
     with patch("aiohttp.ClientSession", return_value=mock_session):
-        reply = await svc.generate_reply("test fallback", allow_fallback=True)
+        reply1 = await svc.generate_reply("first prompt", chat_id=-1001, allow_fallback=True)
+        # Second call should skip the cooled-down primary model directly (only 1 POST, no 429 hit!)
+        reply2 = await svc.generate_reply("second prompt", chat_id=-1001, allow_fallback=True)
 
-    assert "Fallback reply works!" in reply
-    assert "rate limit (429)" in reply
-    assert "switched to" in reply
-    assert mock_session.post.call_count == 2
+    assert "Fallback reply 1!" in reply1
+    assert "daily limit until 2099-12-05 00:00 UTC" in reply1
+    assert "switched to" in reply1
+
+    assert reply2 == "Fallback reply 2!"
+    assert mock_session.post.call_count == 3
     first_model = mock_session.post.call_args_list[0][1]["json"]["model"]
     second_model = mock_session.post.call_args_list[1][1]["json"]["model"]
+    third_model = mock_session.post.call_args_list[2][1]["json"]["model"]
     assert first_model != second_model
+    assert third_model == second_model
     svc.close()

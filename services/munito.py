@@ -11,6 +11,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 from dataclasses import replace
@@ -66,14 +67,43 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS_HARD_CAP = 60
 DEFAULT_MAX_TOOL_ROUNDS = 60
 
+_RESET_UTC_RE = re.compile(r"resets?\s+at\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s*UTC", re.IGNORECASE)
+
+
+def _parse_model_reset_ts(error_body: str) -> tuple[float | None, str | None]:
+    """
+    Parse a daily/quota reset timestamp from a provider 429 error body, e.g.
+    'It resets at 2026-12-05 00:00 UTC.'
+    Returns `(epoch_seconds, display_utc_str)` or `(None, None)`.
+    """
+    match = _RESET_UTC_RE.search(error_body or "")
+    if not match:
+        return None, None
+    raw_dt = match.group(1).strip()
+    try:
+        dt = datetime.strptime(raw_dt, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+        return dt.timestamp(), f"{raw_dt} UTC"
+    except ValueError:
+        return None, None
+
 
 class _ModelUnavailableError(RuntimeError):
     """Raised when a specific model returns HTTP 429 (rate limit) or 503 (overloaded)."""
 
-    def __init__(self, message: str, *, status: int, model: str) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int,
+        model: str,
+        reset_ts: float | None = None,
+        reset_label: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.model = model
+        self.reset_ts = reset_ts
+        self.reset_label = reset_label
 
 
 def resolve_default_ai_db() -> str:
@@ -152,6 +182,8 @@ class MunitoAIService(SQLiteWALService):
 
         self._config_cache: dict[int, AIChatConfig] = {}
         self._stats_cache: dict[int, AIChatStats] = {}
+        self._model_cooldowns: dict[str, tuple[float, str]] = {}
+        self._announced_cooldowns: set[tuple[int, str, float]] = set()
 
     @property
     def model(self) -> str:
@@ -712,6 +744,30 @@ class MunitoAIService(SQLiteWALService):
                         logger.error("Munito AI error: 401 Unauthorized (invalid API key)")
                         raise RuntimeError("Invalid or unauthorized Munito API key (HTTP 401).")
                     if resp.status == 429:
+                        err_body = ""
+                        try:
+                            raw_text = await resp.text()
+                            err_body = raw_text if isinstance(raw_text, str) else ""
+                        except Exception:
+                            err_body = ""
+                        reset_ts, reset_label = _parse_model_reset_ts(err_body)
+                        is_daily_limit = bool(reset_ts is not None or "daily" in err_body.lower())
+                        if is_daily_limit:
+                            if reset_ts is None:
+                                reset_ts = time.time() + 3600.0
+                            logger.warning(
+                                "Munito AI daily limit reached for %s (resets=%s): %s",
+                                target_model,
+                                reset_label or "unknown",
+                                err_body[:200],
+                            )
+                            raise _ModelUnavailableError(
+                                "Munito AI rate limit reached. Please wait a minute before retrying.",
+                                status=429,
+                                model=target_model,
+                                reset_ts=reset_ts,
+                                reset_label=reset_label,
+                            )
                         if attempt < max_attempts - 1:
                             retry_hdr = resp.headers.get("Retry-After") if resp.headers else None
                             try:
@@ -737,6 +793,7 @@ class MunitoAIService(SQLiteWALService):
                             "Munito AI rate limit reached. Please wait a minute before retrying.",
                             status=429,
                             model=target_model,
+                            reset_ts=time.time() + 120.0,
                         )
                     if resp.status == 503:
                         logger.warning(
@@ -1361,11 +1418,25 @@ class MunitoAIService(SQLiteWALService):
             if allow_fallback is None
             else bool(allow_fallback)
         )
-        candidate_models = [target_model]
+        now_ts = time.time()
+        # Purge expired model cooldowns
+        expired = [m for m, (exp_ts, _) in self._model_cooldowns.items() if now_ts >= exp_ts]
+        for m in expired:
+            self._model_cooldowns.pop(m, None)
+
+        all_candidates = [target_model]
         if use_fallback:
             for m in AVAILABLE_MODELS:
-                if m not in candidate_models:
-                    candidate_models.append(m)
+                if m not in all_candidates:
+                    all_candidates.append(m)
+
+        # Skip models currently in cooldown (unless all models are cooled down)
+        active_candidates = (
+            [m for m in all_candidates if m not in self._model_cooldowns]
+            if use_fallback
+            else all_candidates
+        )
+        candidate_models = active_candidates or all_candidates
 
         original_model = target_model
         fallback_reason: str | None = None
@@ -1395,19 +1466,32 @@ class MunitoAIService(SQLiteWALService):
                     target_model = cand_model
                     payload = attempt_payload
                     reasoning_info = cand_reasoning
-                    if idx > 0 and last_unavail_err is not None:
-                        reason_word = (
-                            "rate limit (429)"
-                            if last_unavail_err.status == 429
-                            else "overloaded (503)"
+                    if target_model != original_model and last_unavail_err is not None:
+                        cooldown_key = (
+                            chat_id or 0,
+                            original_model,
+                            round(last_unavail_err.reset_ts or 0.0, 0),
                         )
-                        fallback_reason = (
-                            f"⚠️ *`{original_model.split('/')[-1]}` failed ({reason_word}) "
-                            f"— switched to `{target_model.split('/')[-1]}`.*"
-                        )
+                        if cooldown_key not in self._announced_cooldowns:
+                            self._announced_cooldowns.add(cooldown_key)
+                            if last_unavail_err.reset_label:
+                                reason_word = f"daily limit until {last_unavail_err.reset_label}"
+                            elif last_unavail_err.status == 429:
+                                reason_word = "rate limit (429)"
+                            else:
+                                reason_word = "overloaded (503)"
+                            fallback_reason = (
+                                f"⚠️ *`{original_model.split('/')[-1]}` failed ({reason_word}) "
+                                f"— switched to `{target_model.split('/')[-1]}`.*"
+                            )
                     break
                 except _ModelUnavailableError as err:
                     last_unavail_err = err
+                    if use_fallback and err.reset_ts and err.reset_ts > time.time():
+                        self._model_cooldowns[cand_model] = (
+                            err.reset_ts,
+                            err.reset_label or "rate limit",
+                        )
                     if idx < len(candidate_models) - 1:
                         logger.warning(
                             "Model %s unavailable (HTTP %d), falling back to %s",
