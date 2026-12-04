@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Use official Python 3.13 slim image
 FROM python:3.13-slim-bookworm
 
@@ -12,6 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install uv from official binary
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
+# Create non-root user and runtime directories early so they stay cached
+RUN useradd -m -u 1000 appuser && \
+    mkdir -p /app/downloads /app/data/mem0 /app/data/qdrant && \
+    chown -R appuser:appuser /app
+
 # Set working directory
 WORKDIR /app
 
@@ -24,18 +30,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
 
 # Copy dependency specifications first to leverage Docker layer caching
-COPY pyproject.toml uv.lock ./
+COPY --chown=appuser:appuser pyproject.toml uv.lock ./
 
-# Install project dependencies into virtual environment
-RUN uv sync --frozen --no-dev
+# Install project dependencies into virtual environment with persistent BuildKit uv cache
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
 
-# Copy the application source code
-COPY . .
-
-# Create non-root user and data directories for runtime security
-RUN useradd -m -u 1000 appuser && \
-    mkdir -p /app/downloads /app/data/mem0 /app/data/qdrant && \
-    chown -R appuser:appuser /app
+# Copy the application source code (no slow recursive chown over .venv!)
+COPY --chown=appuser:appuser . .
 
 USER appuser
 

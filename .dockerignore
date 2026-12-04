@@ -25,5 +25,8 @@ data
 Dockerfile
 docker-compose.yml
 README.md
+docs
+sandbox
+searxng
 .idea
 .vscode

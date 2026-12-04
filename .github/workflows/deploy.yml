@@ -69,8 +69,17 @@ jobs:
           fi
 
       - name: Build and start container
+        env:
+          DOCKER_BUILDKIT: "1"
+          COMPOSE_DOCKER_CLI_BUILD: "1"
         run: |
-          docker compose build --pull
+          # Only rebuild python-sandbox (which compiles Rust Forma) if sandbox/ changed or image is missing
+          SANDBOX_IMG=$(docker compose images -q python-sandbox 2>/dev/null || true)
+          if [ -z "$SANDBOX_IMG" ] || git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -q "^sandbox/"; then
+            docker compose build
+          else
+            docker compose build bot
+          fi
           docker compose up -d --remove-orphans
 
       - name: Prune unused images
