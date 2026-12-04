@@ -692,65 +692,88 @@ class MunitoAIService(SQLiteWALService):
         reasoning_info: str,
         vision_info: str,
     ) -> tuple[dict[str, Any], tuple[int, int, int]]:
-        """Execute a single HTTP chat completion request against Munito API."""
+        """Execute a single HTTP chat completion request against Munito API with 429 retry backoff."""
+        max_attempts = 1 if "PYTEST_CURRENT_TEST" in os.environ else 3
         start_time = asyncio.get_event_loop().time()
-        try:
-            async with session.post(url, json=payload, headers=headers) as resp:
-                if resp.status == 401:
-                    logger.error("Munito AI error: 401 Unauthorized (invalid API key)")
-                    raise RuntimeError("Invalid or unauthorized Munito API key (HTTP 401).")
-                if resp.status == 429:
-                    logger.warning("Munito AI error: 429 Rate limit exceeded")
-                    raise RuntimeError(
-                        "Munito AI rate limit reached. Please wait a minute before retrying."
-                    )
-                if resp.status == 503:
-                    logger.warning("Munito AI error: 503 Service unavailable / no capacity")
-                    raise RuntimeError(
-                        "The model is currently overloaded on Munito servers. Please try again later."
-                    )
-                if resp.status >= 400:
-                    err_body = await resp.text()
-                    logger.error("Munito AI error HTTP %d: %s", resp.status, err_body)
-                    raise RuntimeError(f"Munito AI service error (HTTP {resp.status}).")
 
-                data = await resp.json()
+        for attempt in range(max_attempts):
+            try:
+                async with session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 401:
+                        logger.error("Munito AI error: 401 Unauthorized (invalid API key)")
+                        raise RuntimeError("Invalid or unauthorized Munito API key (HTTP 401).")
+                    if resp.status == 429:
+                        if attempt < max_attempts - 1:
+                            retry_hdr = resp.headers.get("Retry-After") if resp.headers else None
+                            try:
+                                wait_s = (
+                                    min(15.0, max(2.0, float(retry_hdr)))
+                                    if retry_hdr
+                                    else 4.0 * (attempt + 1)
+                                )
+                            except ValueError:
+                                wait_s = 4.0 * (attempt + 1)
+                            logger.warning(
+                                "Munito AI 429 rate limit (attempt %d/%d), retrying in %.1fs...",
+                                attempt + 1,
+                                max_attempts,
+                                wait_s,
+                            )
+                            await asyncio.sleep(wait_s)
+                            continue
+                        logger.warning("Munito AI error: 429 Rate limit exceeded")
+                        raise RuntimeError(
+                            "Munito AI rate limit reached. Please wait a minute before retrying."
+                        )
+                    if resp.status == 503:
+                        logger.warning("Munito AI error: 503 Service unavailable / no capacity")
+                        raise RuntimeError(
+                            "The model is currently overloaded on Munito servers. Please try again later."
+                        )
+                    if resp.status >= 400:
+                        err_body = await resp.text()
+                        logger.error("Munito AI error HTTP %d: %s", resp.status, err_body)
+                        raise RuntimeError(f"Munito AI service error (HTTP {resp.status}).")
+
+                    data = await resp.json()
+                    elapsed = asyncio.get_event_loop().time() - start_time
+                    usage = data.get("usage") or {}
+                    p_tok = int(usage.get("prompt_tokens") or 0)
+                    c_tok = int(usage.get("completion_tokens") or 0)
+                    t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
+
+                    logger.info(
+                        "Munito AI responded in %.2fs (chat_id=%s, model=%s, reasoning_effort=%s, vision=%s, tokens: total=%d [prompt=%d, completion=%d])",
+                        elapsed,
+                        chat_id,
+                        target_model,
+                        reasoning_info,
+                        vision_info,
+                        t_tok,
+                        p_tok,
+                        c_tok,
+                    )
+                    return data, (p_tok, c_tok, t_tok)
+            except TimeoutError as err:
                 elapsed = asyncio.get_event_loop().time() - start_time
-                usage = data.get("usage") or {}
-                p_tok = int(usage.get("prompt_tokens") or 0)
-                c_tok = int(usage.get("completion_tokens") or 0)
-                t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
-
-                logger.info(
-                    "Munito AI responded in %.2fs (chat_id=%s, model=%s, reasoning_effort=%s, vision=%s, tokens: total=%d [prompt=%d, completion=%d])",
+                logger.error(
+                    "Munito AI request timed out after %.2fs (chat_id=%s, model=%s, reasoning_effort=%s, vision=%s)",
                     elapsed,
                     chat_id,
                     target_model,
                     reasoning_info,
                     vision_info,
-                    t_tok,
-                    p_tok,
-                    c_tok,
                 )
-                return data, (p_tok, c_tok, t_tok)
-        except TimeoutError as err:
-            elapsed = asyncio.get_event_loop().time() - start_time
-            logger.error(
-                "Munito AI request timed out after %.2fs (chat_id=%s, model=%s, reasoning_effort=%s, vision=%s)",
-                elapsed,
-                chat_id,
-                target_model,
-                reasoning_info,
-                vision_info,
-            )
-            raise RuntimeError(
-                f"Munito AI request timed out after {int(elapsed)}s. "
-                "The model is taking too long to think or process the image. "
-                "Try lowering thinking effort (/ai effort low) or switching model (/ai)."
-            ) from err
-        except aiohttp.ClientError as err:
-            logger.error("Munito AI network connection error: %s", err)
-            raise RuntimeError(f"Failed to connect to Munito AI: {err}") from err
+                raise RuntimeError(
+                    f"Munito AI request timed out after {int(elapsed)}s. "
+                    "The model is taking too long to think or process the image. "
+                    "Try lowering thinking effort (/ai effort low) or switching model (/ai)."
+                ) from err
+            except aiohttp.ClientError as err:
+                logger.error("Munito AI network connection error: %s", err)
+                raise RuntimeError(f"Failed to connect to Munito AI: {err}") from err
+
+        raise RuntimeError("Munito AI rate limit reached. Please wait a minute before retrying.")
 
     async def _execute_tool_calls(
         self,

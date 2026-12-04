@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,9 @@ class LocalMem0Service:
         self._init_error: str | None = None
         self._passive_buffers: dict[int, list[dict[str, str]]] = {}
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._last_bg_write_ts: float = 0.0
+        self._bg_min_interval: float = 30.0
+        self._bg_write_lock: asyncio.Lock | None = None
 
     @property
     def is_available(self) -> bool:
@@ -271,6 +275,11 @@ class LocalMem0Service:
             else:
                 mem.delete_all()
 
+    def _get_bg_lock(self) -> asyncio.Lock:
+        if self._bg_write_lock is None:
+            self._bg_write_lock = asyncio.Lock()
+        return self._bg_write_lock
+
     def schedule_exchange_extraction(
         self,
         chat_id: int,
@@ -279,31 +288,39 @@ class LocalMem0Service:
         user_text: str,
         assistant_text: str,
     ) -> None:
-        """Fire-and-forget background Mem0 extraction after a bot reply."""
+        """
+        Fire-and-forget background Mem0 extraction after a bot reply.
+        Throttled and serialized so background writes never trigger Munito RPM 429s.
+        """
         if not self.is_available:
+            return
+        if time.monotonic() - self._last_bg_write_ts < self._bg_min_interval:
             return
 
         async def _worker() -> None:
             try:
-                speaker = user_name or "User"
-                exchange = [
-                    {"role": "user", "content": f"[{speaker}]: {user_text}"},
-                    {"role": "assistant", "content": assistant_text},
-                ]
-                # Store shared group memory
-                await asyncio.to_thread(
-                    self._sync_add,
-                    exchange,
-                    agent_id=_format_chat_scope(chat_id),
-                    metadata={"chat_id": chat_id, "scope": "group"},
-                )
-                # Store personal user memory if user_id is known
-                if user_id is not None:
+                async with self._get_bg_lock():
+                    if time.monotonic() - self._last_bg_write_ts < self._bg_min_interval:
+                        return
+                    # Small delay so back-to-back user replies get priority on API RPM
+                    await asyncio.sleep(5.0)
+                    self._last_bg_write_ts = time.monotonic()
+                    speaker = user_name or "User"
+                    exchange = [
+                        {"role": "user", "content": f"[{speaker}]: {user_text}"},
+                        {"role": "assistant", "content": assistant_text},
+                    ]
+                    # Single consolidated Mem0 write per exchange (prevents 4x LLM burst)
                     await asyncio.to_thread(
                         self._sync_add,
-                        [{"role": "user", "content": f"[{speaker}]: {user_text}"}],
-                        user_id=_format_user_scope(chat_id, user_id),
-                        metadata={"chat_id": chat_id, "user_id": user_id, "user_name": speaker},
+                        exchange,
+                        agent_id=_format_chat_scope(chat_id),
+                        metadata={
+                            "chat_id": chat_id,
+                            "user_id": user_id,
+                            "user_name": speaker,
+                            "scope": "group",
+                        },
                     )
             except Exception as exc:
                 logger.debug("Background Mem0 exchange extraction failed: %s", exc)
@@ -321,7 +338,7 @@ class LocalMem0Service:
         user_id: int | None,
         user_name: str,
         content: str,
-        batch_size: int = 8,
+        batch_size: int = 20,
     ) -> bool:
         """
         Buffer passive group chat messages and trigger background Mem0 extraction
@@ -340,12 +357,17 @@ class LocalMem0Service:
 
         async def _worker() -> None:
             try:
-                await asyncio.to_thread(
-                    self._sync_add,
-                    batch,
-                    agent_id=_format_chat_scope(chat_id),
-                    metadata={"chat_id": chat_id, "scope": "passive_group"},
-                )
+                async with self._get_bg_lock():
+                    elapsed = time.monotonic() - self._last_bg_write_ts
+                    if elapsed < self._bg_min_interval:
+                        await asyncio.sleep(self._bg_min_interval - elapsed)
+                    self._last_bg_write_ts = time.monotonic()
+                    await asyncio.to_thread(
+                        self._sync_add,
+                        batch,
+                        agent_id=_format_chat_scope(chat_id),
+                        metadata={"chat_id": chat_id, "scope": "passive_group"},
+                    )
             except Exception as exc:
                 logger.debug("Background Mem0 passive batch extraction failed: %s", exc)
 
