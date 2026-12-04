@@ -17,6 +17,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -103,9 +104,17 @@ class LocalMem0Service:
         self._memory: Any = None
         self._init_error: str | None = None
         self._passive_buffers: dict[int, list[dict[str, str]]] = {}
+        self._exchange_buffers: dict[int, list[dict[str, str]]] = {}
+        self._exchange_first_ts: dict[int, float] = {}
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._last_bg_write_ts: float = 0.0
-        self._bg_min_interval: float = 30.0
+        self._bg_min_interval: float = 60.0
+        self._exchange_batch_size: int = 3
+        self._exchange_max_wait: float = 180.0
+        self._max_writes_per_hour: int = max(
+            1, int(os.getenv("MEM0_MAX_WRITES_PER_HOUR", "12") or "12")
+        )
+        self._write_timestamps: deque[float] = deque()
         self._bg_write_lock: asyncio.Lock | None = None
 
     @property
@@ -280,6 +289,24 @@ class LocalMem0Service:
             self._bg_write_lock = asyncio.Lock()
         return self._bg_write_lock
 
+    def _can_consume_hourly_budget(self, now: float | None = None) -> bool:
+        """Check rolling 1-hour Mem0 LLM write budget without consuming a slot."""
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - 3600.0
+        with self._lock:
+            while self._write_timestamps and self._write_timestamps[0] < cutoff:
+                self._write_timestamps.popleft()
+            return len(self._write_timestamps) < self._max_writes_per_hour
+
+    def _record_bg_write(self, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - 3600.0
+        with self._lock:
+            while self._write_timestamps and self._write_timestamps[0] < cutoff:
+                self._write_timestamps.popleft()
+            self._write_timestamps.append(ts)
+            self._last_bg_write_ts = ts
+
     def schedule_exchange_extraction(
         self,
         chat_id: int,
@@ -289,31 +316,54 @@ class LocalMem0Service:
         assistant_text: str,
     ) -> None:
         """
-        Fire-and-forget background Mem0 extraction after a bot reply.
-        Throttled and serialized so background writes never trigger Munito RPM 429s.
+        Buffer bot exchanges per chat and flush in grouped batches to Mem0.
+        Throttled by both minimum interval and a rolling hourly LLM write budget
+        (`MEM0_MAX_WRITES_PER_HOUR`, default 12/hr) so active chats never spam the API.
         """
         if not self.is_available:
             return
-        if time.monotonic() - self._last_bg_write_ts < self._bg_min_interval:
-            return
+
+        now = time.monotonic()
+        speaker = user_name or "User"
+        with self._lock:
+            buf = self._exchange_buffers.setdefault(chat_id, [])
+            if not buf:
+                self._exchange_first_ts[chat_id] = now
+            buf.append({"role": "user", "content": f"[{speaker}]: {user_text}"})
+            buf.append({"role": "assistant", "content": assistant_text})
+
+            exchanges_count = len(buf) // 2
+            waited = now - self._exchange_first_ts.get(chat_id, now)
+            ready = (
+                exchanges_count >= self._exchange_batch_size or waited >= self._exchange_max_wait
+            )
+            if not ready or not self._can_consume_hourly_budget(now):
+                # Cap buffer size if hourly budget is exhausted so RAM stays bounded
+                if len(buf) > self._exchange_batch_size * 4:
+                    del buf[: len(buf) - self._exchange_batch_size * 4]
+                return
+
+            batch = buf[:]
+            buf.clear()
+            self._exchange_first_ts.pop(chat_id, None)
 
         async def _worker() -> None:
             try:
                 async with self._get_bg_lock():
-                    if time.monotonic() - self._last_bg_write_ts < self._bg_min_interval:
+                    cur = time.monotonic()
+                    if not self._can_consume_hourly_budget(cur):
                         return
-                    # Small delay so back-to-back user replies get priority on API RPM
-                    await asyncio.sleep(5.0)
-                    self._last_bg_write_ts = time.monotonic()
-                    speaker = user_name or "User"
-                    exchange = [
-                        {"role": "user", "content": f"[{speaker}]: {user_text}"},
-                        {"role": "assistant", "content": assistant_text},
-                    ]
-                    # Single consolidated Mem0 write per exchange (prevents 4x LLM burst)
+                    elapsed = cur - self._last_bg_write_ts
+                    if elapsed < self._bg_min_interval:
+                        await asyncio.sleep(self._bg_min_interval - elapsed)
+                    else:
+                        await asyncio.sleep(3.0)
+                    if not self._can_consume_hourly_budget():
+                        return
+                    self._record_bg_write()
                     await asyncio.to_thread(
                         self._sync_add,
-                        exchange,
+                        batch,
                         agent_id=_format_chat_scope(chat_id),
                         metadata={
                             "chat_id": chat_id,
@@ -342,7 +392,8 @@ class LocalMem0Service:
     ) -> bool:
         """
         Buffer passive group chat messages and trigger background Mem0 extraction
-        every `batch_size` meaningful messages. Returns True if a flush was scheduled.
+        every `batch_size` meaningful messages within the hourly LLM write cap.
+        Returns True if a flush was scheduled.
         """
         if not self.is_available or not (content or "").strip():
             return False
@@ -352,16 +403,24 @@ class LocalMem0Service:
             buf.append({"role": "user", "content": f"[{user_name}]: {content.strip()}"})
             if len(buf) < batch_size:
                 return False
+            if not self._can_consume_hourly_budget():
+                # Keep only the most recent window while rate-limited
+                del buf[: len(buf) - batch_size]
+                return False
             batch = buf[:]
             buf.clear()
 
         async def _worker() -> None:
             try:
                 async with self._get_bg_lock():
+                    if not self._can_consume_hourly_budget():
+                        return
                     elapsed = time.monotonic() - self._last_bg_write_ts
                     if elapsed < self._bg_min_interval:
                         await asyncio.sleep(self._bg_min_interval - elapsed)
-                    self._last_bg_write_ts = time.monotonic()
+                    if not self._can_consume_hourly_budget():
+                        return
+                    self._record_bg_write()
                     await asyncio.to_thread(
                         self._sync_add,
                         batch,

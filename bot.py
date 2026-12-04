@@ -167,9 +167,17 @@ async def main() -> None:
 
     logger.info("Bot successfully started. Press Ctrl+C to stop.")
     await games_web_server.start()
+    from utils.maintenance import maintenance_loop
+
+    maintenance_task = asyncio.create_task(maintenance_loop(media_cache))
     try:
         await dp.start_polling(bot)
     finally:
+        maintenance_task.cancel()
+        try:
+            await maintenance_task
+        except asyncio.CancelledError:
+            pass
         await munito_service.aclose()
         await games_web_server.stop()
 

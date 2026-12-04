@@ -541,10 +541,20 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
             if cfg.system_prompt:
                 system_prompt = cfg.system_prompt
 
-        now_utc = datetime.now(UTC)
-        current_dt_block = (
-            f"<current_datetime>{now_utc.strftime('%Y-%m-%d %H:%M UTC (%A)')}</current_datetime>"
-        )
+        tz_name = (os.getenv("BOT_TIMEZONE") or "Europe/Kyiv").strip() or "Europe/Kyiv"
+        try:
+            from zoneinfo import ZoneInfo
+
+            tz = ZoneInfo(tz_name)
+            now_local = datetime.now(tz)
+            tz_abbr = now_local.tzname() or tz_name
+            current_dt_block = (
+                f"<current_datetime>{now_local.strftime('%Y-%m-%d %H:%M')} "
+                f"{tz_abbr} ({tz_name}, {now_local.strftime('%A')})</current_datetime>"
+            )
+        except Exception:
+            now_utc = datetime.now(UTC)
+            current_dt_block = f"<current_datetime>{now_utc.strftime('%Y-%m-%d %H:%M UTC (%A)')}</current_datetime>"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": f"{system_prompt}\n\n{current_dt_block}"}
         ]

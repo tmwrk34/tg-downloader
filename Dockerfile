@@ -2,16 +2,17 @@
 # Use official Python 3.13 slim image
 FROM python:3.13-slim-bookworm
 
-# Install system dependencies including ffmpeg for media transcoding and nodejs for yt-dlp JS runtime
+# Install system dependencies including ffmpeg for media transcoding, nodejs for yt-dlp JS runtime, and tzdata for chat timezones
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ca-certificates \
     curl \
     nodejs \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# Install uv from official binary
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+# Install pinned uv release from official binary
+COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /uvx /bin/
 
 # Create non-root user and runtime directories early so they stay cached
 RUN useradd -m -u 1000 appuser && \
