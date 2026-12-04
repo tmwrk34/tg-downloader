@@ -51,6 +51,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups
 
+      - name: Install system dependencies (ffmpeg)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run Pytest
         run: uv run pytest -v
 

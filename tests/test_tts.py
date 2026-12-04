@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -167,25 +169,9 @@ async def test_send_voice_tool_uses_chat_default_voice(tmp_path: Path):
     svc.close()
 
 
-@pytest.mark.asyncio
-async def test_avatar_picker_and_real_circle_render(tmp_path: Path):
-    import subprocess
-
-    from handlers.ai_voice import (
-        avatar_callback_handler,
-        avatar_command_handler,
-        build_avatar_picker_keyboard,
-    )
-    from services.avatar_renderer import AVATARS, _render_circle_sync
-
-    assert [b.text for b in build_avatar_picker_keyboard(-1, 0).inline_keyboard[0]] == [
-        "✅ Прийняти",
-        "Далі ➡️",
-    ]
-    assert [b.text for b in build_avatar_picker_keyboard(-1, 1).inline_keyboard[0]] == [
-        "⬅️ Назад",
-        "✅ Прийняти",
-    ]
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_circle_render_with_ffmpeg():
+    from services.avatar_renderer import _render_circle_sync
 
     # Generate a tiny 1-second test MP3 via ffmpeg and render a real 384x384 MP4 video_note
     tone = subprocess.run(
@@ -209,6 +195,25 @@ async def test_avatar_picker_and_real_circle_render(tmp_path: Path):
     assert len(mp4_bytes) > 5000
     assert b"ftyp" in mp4_bytes[:64]
     assert dur_sec == 1
+
+
+@pytest.mark.asyncio
+async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
+    from handlers.ai_voice import (
+        avatar_callback_handler,
+        avatar_command_handler,
+        build_avatar_picker_keyboard,
+    )
+    from services.avatar_renderer import AVATARS
+
+    assert [b.text for b in build_avatar_picker_keyboard(-1, 0).inline_keyboard[0]] == [
+        "✅ Прийняти",
+        "Далі ➡️",
+    ]
+    assert [b.text for b in build_avatar_picker_keyboard(-1, 1).inline_keyboard[0]] == [
+        "⬅️ Назад",
+        "✅ Прийняти",
+    ]
 
     # Verify /avatar picker & accept persistence
     svc = MunitoAIService(api_key="test-key", db_path=tmp_path / "avatar.db", mem0_enabled=False)
