@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from services.avatar_renderer import DEFAULT_AVATAR_ID, render_avatar_video_note
 from services.dice import DiceParser
 from services.tts import DEFAULT_TTS_VOICE, synthesize_voice_ogg
 
@@ -22,6 +23,7 @@ async def execute_tool_calls(
     attached_files: list[dict[str, Any]] | None = None,
     attached_audio: list[dict[str, Any]] | None = None,
     attached_voices: list[dict[str, Any]] | None = None,
+    attached_video_notes: list[dict[str, Any]] | None = None,
 ) -> None:
     """Evaluate requested tool calls and append JSON tool responses to `messages`."""
     target_chat_id = chat_id if chat_id is not None else 0
@@ -353,6 +355,55 @@ async def execute_tool_calls(
                     }
                 except Exception as exc:
                     tool_output = {"error": f"Voice synthesis failed: {exc}"}
+
+        elif func_name == "send_video_note":
+            circle_text = str(args.get("text") or "").strip()
+            circle_rate = str(args.get("rate") or "+0%").strip()
+            circle_pitch = str(args.get("pitch") or "+0Hz").strip()
+            if not circle_text:
+                tool_output = {"error": "Missing 'text' for send_video_note."}
+            elif attached_video_notes is not None and len(attached_video_notes) >= 1:
+                tool_output = {"error": "Maximum of 1 animated video circle per reply reached."}
+            else:
+                target_voice = DEFAULT_TTS_VOICE
+                target_avatar = DEFAULT_AVATAR_ID
+                if chat_id is not None:
+                    try:
+                        cfg = await service.get_chat_config(chat_id)
+                        if cfg:
+                            if cfg.tts_voice:
+                                target_voice = cfg.tts_voice
+                            if cfg.avatar_id:
+                                target_avatar = cfg.avatar_id
+                    except Exception:
+                        pass
+                try:
+                    mp4_bytes, dur_sec = await render_avatar_video_note(
+                        circle_text,
+                        voice=target_voice,
+                        avatar_id=target_avatar,
+                        rate=circle_rate,
+                        pitch=circle_pitch,
+                    )
+                    if attached_video_notes is not None:
+                        attached_video_notes.append(
+                            {
+                                "bytes": mp4_bytes,
+                                "filename": "circle.mp4",
+                                "duration": dur_sec,
+                                "avatar_id": target_avatar,
+                                "voice": target_voice,
+                            }
+                        )
+                    tool_output = {
+                        "status": "attached",
+                        "avatar_id": target_avatar,
+                        "voice": target_voice,
+                        "duration_seconds": dur_sec,
+                        "note": "Animated 2.5D video note (circle) has been rendered and attached to be sent to the Telegram chat.",
+                    }
+                except Exception as exc:
+                    tool_output = {"error": f"Video note rendering failed: {exc}"}
         else:
             continue
 

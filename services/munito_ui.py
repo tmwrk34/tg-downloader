@@ -12,6 +12,7 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from services.avatar_renderer import DEFAULT_AVATAR_ID
 from services.prompt import DEFAULT_SYSTEM_PROMPT as DEFAULT_SYSTEM_PROMPT
 from services.tts import DEFAULT_TTS_VOICE
 
@@ -377,6 +378,35 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_video_note",
+            "description": (
+                "Synthesize spoken text and render an animated 2.5D PNGTuber Telegram video note (round video circle, 384x384) "
+                "using the chat's chosen avatar and neural TTS voice with lip-sync, blinking, and bounce. "
+                "Use whenever the user asks you to record a video circle ('кружечок', 'кружок', 'video note', 'покажись') or speak on camera."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "The exact text to speak in the video circle (plain natural speech, keep concise — max ~40s / 600 chars).",
+                    },
+                    "rate": {
+                        "type": "string",
+                        "description": "Optional speaking speed adjustment, e.g. '+10%' or '-10%'. Default '+0%'.",
+                    },
+                    "pitch": {
+                        "type": "string",
+                        "description": "Optional voice pitch adjustment, e.g. '+5Hz' or '-5Hz'. Default '+0Hz'.",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
@@ -404,6 +434,7 @@ class AIChatConfig:
     context_mode: str = "mentions"  # "mentions" | "all"
     context_size: int = 10  # number of recent messages to inject (0 = disabled)
     tts_voice: str = DEFAULT_TTS_VOICE
+    avatar_id: str = DEFAULT_AVATAR_ID
 
 
 @dataclass(frozen=True)

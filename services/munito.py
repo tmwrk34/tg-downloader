@@ -397,6 +397,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         attached_files: list[dict[str, Any]] | None = None,
         attached_audio: list[dict[str, Any]] | None = None,
         attached_voices: list[dict[str, Any]] | None = None,
+        attached_video_notes: list[dict[str, Any]] | None = None,
     ) -> None:
         await execute_tool_calls(
             service=self,
@@ -409,6 +410,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
             attached_files=attached_files,
             attached_audio=attached_audio,
             attached_voices=attached_voices,
+            attached_video_notes=attached_video_notes,
         )
 
     def _schedule_visual_memory_capture(
@@ -516,6 +518,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         attached_files: list[dict[str, Any]] | None = None,
         attached_audio: list[dict[str, Any]] | None = None,
         attached_voices: list[dict[str, Any]] | None = None,
+        attached_video_notes: list[dict[str, Any]] | None = None,
         allow_fallback: bool | None = None,
     ) -> str:
         """
@@ -859,6 +862,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                     attached_files=attached_files,
                     attached_audio=attached_audio,
                     attached_voices=attached_voices,
+                    attached_video_notes=attached_video_notes,
                 )
                 if is_stalled:
                     messages.append(

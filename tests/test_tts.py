@@ -165,3 +165,109 @@ async def test_send_voice_tool_uses_chat_default_voice(tmp_path: Path):
     assert attached_voices[0]["voice"] == TTS_VOICES[1].voice_id
     assert DEFAULT_TTS_VOICE == "uk-UA-OstapNeural"
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_avatar_picker_and_real_circle_render(tmp_path: Path):
+    import subprocess
+
+    from handlers.ai_voice import (
+        avatar_callback_handler,
+        avatar_command_handler,
+        build_avatar_picker_keyboard,
+    )
+    from services.avatar_renderer import AVATARS, _render_circle_sync
+
+    assert [b.text for b in build_avatar_picker_keyboard(-1, 0).inline_keyboard[0]] == [
+        "✅ Прийняти",
+        "Далі ➡️",
+    ]
+    assert [b.text for b in build_avatar_picker_keyboard(-1, 1).inline_keyboard[0]] == [
+        "⬅️ Назад",
+        "✅ Прийняти",
+    ]
+
+    # Generate a tiny 1-second test MP3 via ffmpeg and render a real 384x384 MP4 video_note
+    tone = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    mp4_bytes, dur_sec = _render_circle_sync(tone.stdout, avatar_id="anime", fps=12)
+    assert len(mp4_bytes) > 5000
+    assert b"ftyp" in mp4_bytes[:64]
+    assert dur_sec == 1
+
+    # Verify /avatar picker & accept persistence
+    svc = MunitoAIService(api_key="test-key", db_path=tmp_path / "avatar.db", mem0_enabled=False)
+    chat_id = -10099
+    msg = _make_message(chat_id=chat_id, text="/avatar")
+    with (
+        patch("handlers.ai_voice.bot.munito_service", svc),
+        patch("handlers.ai_voice.is_chat_admin", new=AsyncMock(return_value=True)),
+        patch.object(Message, "answer_photo", new=AsyncMock()) as mock_photo,
+    ):
+        await avatar_command_handler(msg)
+        mock_photo.assert_awaited_once()
+
+    cb_accept = CallbackQuery(
+        id="cb_av_acc",
+        from_user=User(id=1, is_bot=False, first_name="Illya"),
+        chat_instance="ci",
+        message=msg,
+        data=f"avatar:accept:{chat_id}:1",
+    )
+    with (
+        patch("handlers.ai_voice.bot.munito_service", svc),
+        patch("handlers.ai_voice.is_chat_admin", new=AsyncMock(return_value=True)),
+        patch.object(CallbackQuery, "answer", new=AsyncMock()),
+        patch.object(Message, "delete", new=AsyncMock()) as mock_del,
+        patch.object(Message, "answer", new=AsyncMock()),
+    ):
+        await avatar_callback_handler(cb_accept)
+        mock_del.assert_awaited_once()
+
+    cfg = await svc.get_chat_config(chat_id)
+    assert cfg.avatar_id == AVATARS[1].avatar_id
+
+    # Verify send_video_note AI tool uses chat's avatar_id and tts_voice
+    assert "send_video_note" in [t["function"]["name"] for t in AI_TOOLS]
+    attached_circles: list[dict] = []
+    messages: list[dict] = []
+    with patch(
+        "services.ai.tools.render_avatar_video_note",
+        new=AsyncMock(return_value=(b"fake-mp4", 3)),
+    ) as mock_render:
+        await svc._execute_tool_calls(
+            tool_calls=[
+                {
+                    "id": "call_vn_1",
+                    "function": {"name": "send_video_note", "arguments": '{"text": "Привіт чат!"}'},
+                }
+            ],
+            messages=messages,
+            chat_id=chat_id,
+            attached_video_notes=attached_circles,
+        )
+    mock_render.assert_awaited_once_with(
+        "Привіт чат!",
+        voice=DEFAULT_TTS_VOICE,
+        avatar_id="anime",
+        rate="+0%",
+        pitch="+0Hz",
+    )
+    assert len(attached_circles) == 1
+    assert attached_circles[0]["duration"] == 3
+    svc.close()

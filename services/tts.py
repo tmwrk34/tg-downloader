@@ -175,14 +175,14 @@ async def _mp3_bytes_to_ogg_opus(mp3_bytes: bytes) -> bytes:
     return stdout
 
 
-async def synthesize_voice_ogg(
+async def synthesize_speech_mp3(
     text: str,
     voice: str = DEFAULT_TTS_VOICE,
     *,
     rate: str = "+0%",
     pitch: str = "+0Hz",
 ) -> bytes:
-    """Synthesize speech using Microsoft Edge Neural TTS and return OGG/Opus voice bytes."""
+    """Synthesize speech using Microsoft Edge Neural TTS and return raw MP3 bytes."""
     import edge_tts
 
     cleaned = clean_tts_text(text)
@@ -207,7 +207,18 @@ async def synthesize_voice_ogg(
     mp3_bytes = b"".join(chunks)
     if not mp3_bytes:
         raise RuntimeError(f"Edge TTS returned empty audio for voice '{target_voice}'.")
+    return mp3_bytes
 
+
+async def synthesize_voice_ogg(
+    text: str,
+    voice: str = DEFAULT_TTS_VOICE,
+    *,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+) -> bytes:
+    """Synthesize speech using Microsoft Edge Neural TTS and return OGG/Opus voice bytes."""
+    mp3_bytes = await synthesize_speech_mp3(text, voice=voice, rate=rate, pitch=pitch)
     return await _mp3_bytes_to_ogg_opus(mp3_bytes)
 
 

@@ -12,6 +12,7 @@ import time
 from dataclasses import replace
 from typing import Any
 
+from services.avatar_renderer import DEFAULT_AVATAR_ID
 from services.munito_ui import AIChatConfig, AIChatStats, AIChatTurn
 from services.tts import DEFAULT_TTS_VOICE
 
@@ -38,7 +39,8 @@ class AIChatStorageMixin:
                     reasoning_effort TEXT NOT NULL DEFAULT 'low',
                     context_mode TEXT NOT NULL DEFAULT 'mentions',
                     context_size INTEGER NOT NULL DEFAULT 10,
-                    tts_voice TEXT NOT NULL DEFAULT 'uk-UA-OstapNeural'
+                    tts_voice TEXT NOT NULL DEFAULT 'uk-UA-OstapNeural',
+                    avatar_id TEXT NOT NULL DEFAULT 'bard'
                 )
                 """
             )
@@ -47,6 +49,7 @@ class AIChatStorageMixin:
                 "ALTER TABLE ai_chat_settings ADD COLUMN context_mode TEXT NOT NULL DEFAULT 'mentions'",
                 "ALTER TABLE ai_chat_settings ADD COLUMN context_size INTEGER NOT NULL DEFAULT 10",
                 "ALTER TABLE ai_chat_settings ADD COLUMN tts_voice TEXT NOT NULL DEFAULT 'uk-UA-OstapNeural'",
+                "ALTER TABLE ai_chat_settings ADD COLUMN avatar_id TEXT NOT NULL DEFAULT 'bard'",
             ):
                 with contextlib.suppress(sqlite3.OperationalError):
                     self._conn.execute(col_ddl)
@@ -89,7 +92,7 @@ class AIChatStorageMixin:
 
             cursor = self._conn.cursor()
             cursor.execute(
-                "SELECT enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice "
+                "SELECT enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice, avatar_id "
                 "FROM ai_chat_settings WHERE chat_id = ?",
                 (chat_id,),
             )
@@ -99,6 +102,7 @@ class AIChatStorageMixin:
                 ctx_mode = str(row[4]) if len(row) > 4 and row[4] else "mentions"
                 ctx_size = int(row[5]) if len(row) > 5 and row[5] is not None else 10
                 tts_voice = str(row[6]) if len(row) > 6 and row[6] else DEFAULT_TTS_VOICE
+                avatar_id = str(row[7]) if len(row) > 7 and row[7] else DEFAULT_AVATAR_ID
                 cfg = AIChatConfig(
                     chat_id=chat_id,
                     enabled=bool(row[0]),
@@ -108,6 +112,7 @@ class AIChatStorageMixin:
                     context_mode=ctx_mode,
                     context_size=ctx_size,
                     tts_voice=tts_voice,
+                    avatar_id=avatar_id,
                 )
             else:
                 cfg = AIChatConfig(
@@ -117,12 +122,13 @@ class AIChatStorageMixin:
                     context_mode="mentions",
                     context_size=10,
                     tts_voice=DEFAULT_TTS_VOICE,
+                    avatar_id=DEFAULT_AVATAR_ID,
                 )
                 self._conn.execute(
                     """
                     INSERT OR IGNORE INTO ai_chat_settings (
-                        chat_id, enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        chat_id, enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice, avatar_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         chat_id,
@@ -133,6 +139,7 @@ class AIChatStorageMixin:
                         cfg.context_mode,
                         cfg.context_size,
                         cfg.tts_voice,
+                        cfg.avatar_id,
                     ),
                 )
                 self._conn.commit()
@@ -149,8 +156,8 @@ class AIChatStorageMixin:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO ai_chat_settings (
-                    chat_id, enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    chat_id, enabled, model, system_prompt, reasoning_effort, context_mode, context_size, tts_voice, avatar_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     chat_id,
@@ -161,6 +168,7 @@ class AIChatStorageMixin:
                     cfg.context_mode,
                     cfg.context_size,
                     cfg.tts_voice,
+                    cfg.avatar_id,
                 ),
             )
             self._conn.commit()

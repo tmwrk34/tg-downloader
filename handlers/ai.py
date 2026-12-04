@@ -103,6 +103,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     attached_files: list[dict[str, object]] = []
     attached_audio: list[dict[str, object]] = []
     attached_voices: list[dict[str, object]] = []
+    attached_video_notes: list[dict[str, object]] = []
     try:
         async with keep_typing(active_bot, chat_id, action="typing"):
             reply_text = await bot.munito_service.generate_reply(
@@ -117,6 +118,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 attached_files=attached_files,
                 attached_audio=attached_audio,
                 attached_voices=attached_voices,
+                attached_video_notes=attached_video_notes,
             )
     except Exception as e:
         logger.exception("Munito AI generation failed")
@@ -247,6 +249,22 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                     )
                 except Exception as e:
                     logger.warning("Failed to send attached AI voice %s: %s", fname, e)
+
+    if attached_video_notes:
+        for item in attached_video_notes[:1]:
+            raw_bytes = item.get("bytes")
+            fname = str(item.get("filename") or "circle.mp4")
+            raw_dur = item.get("duration")
+            duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
+            if isinstance(raw_bytes, bytes) and raw_bytes:
+                try:
+                    await message.answer_video_note(
+                        video_note=BufferedInputFile(raw_bytes, filename=fname),
+                        length=384,
+                        duration=duration,
+                    )
+                except Exception as e:
+                    logger.warning("Failed to send attached AI video note %s: %s", fname, e)
 
 
 @ai_router.message(Command("ai", "munito", "grok", "assistant", "асистент"))
