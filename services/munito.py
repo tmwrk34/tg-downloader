@@ -1205,7 +1205,7 @@ class MunitoAIService(SQLiteWALService):
             message_obj = choices[0].get("message") or {}
             tool_calls = message_obj.get("tool_calls") or []
 
-            max_tool_rounds = 5
+            max_tool_rounds = 8
             for round_idx in range(max_tool_rounds):
                 if not tool_calls:
                     break

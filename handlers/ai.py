@@ -139,22 +139,29 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 await message.answer(raw_chunk)
 
     if attached_images:
-        downloaded: list[tuple[bytes, str, str]] = []
+        downloaded_photos: list[tuple[bytes, str, str]] = []
+        downloaded_gifs: list[tuple[bytes, str, str]] = []
         for item in attached_images[:4]:
             caption = str(item.get("caption") or "")
             raw_bytes = item.get("bytes")
             if isinstance(raw_bytes, bytes) and raw_bytes:
                 fname = str(item.get("filename") or "image.png")
-                downloaded.append((raw_bytes, fname, caption))
+                if fname.lower().endswith(".gif"):
+                    downloaded_gifs.append((raw_bytes, fname, caption))
+                else:
+                    downloaded_photos.append((raw_bytes, fname, caption))
                 continue
             url = str(item.get("url") or "")
             if url:
                 dl = await bot.munito_service.web_tools.download_image(url)
                 if dl:
-                    downloaded.append((dl[0], dl[1], caption))
+                    if dl[1].lower().endswith(".gif"):
+                        downloaded_gifs.append((dl[0], dl[1], caption))
+                    else:
+                        downloaded_photos.append((dl[0], dl[1], caption))
 
-        if len(downloaded) == 1:
-            img_bytes, fname, caption = downloaded[0]
+        if len(downloaded_photos) == 1:
+            img_bytes, fname, caption = downloaded_photos[0]
             try:
                 await message.answer_photo(
                     photo=BufferedInputFile(img_bytes, filename=fname),
@@ -162,18 +169,27 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 )
             except Exception as e:
                 logger.warning("Failed to send attached AI photo: %s", e)
-        elif len(downloaded) > 1:
+        elif len(downloaded_photos) > 1:
             media = [
                 InputMediaPhoto(
                     media=BufferedInputFile(img_bytes, filename=fname),
                     caption=caption[:1024] if caption else None,
                 )
-                for img_bytes, fname, caption in downloaded
+                for img_bytes, fname, caption in downloaded_photos
             ]
             try:
                 await message.answer_media_group(media=media)
             except Exception as e:
                 logger.warning("Failed to send attached AI media group: %s", e)
+
+        for gif_bytes, fname, caption in downloaded_gifs:
+            try:
+                await message.answer_animation(
+                    animation=BufferedInputFile(gif_bytes, filename=fname),
+                    caption=caption[:1024] if caption else None,
+                )
+            except Exception as e:
+                logger.warning("Failed to send attached AI GIF %s: %s", fname, e)
 
     if attached_files:
         for item in attached_files[:4]:

@@ -43,7 +43,7 @@ MAX_OUTPUT_CHARS = 6000
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_MODEL_BYTES = 15 * 1024 * 1024
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ALLOWED_FORMA_FORMATS = {"stl", "glb", "obj", "step", "3mf"}
 FORMA_BIN = os.getenv("FORMA_BIN", "forma")
 

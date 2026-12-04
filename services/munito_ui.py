@@ -267,9 +267,9 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "run_python",
             "description": (
-                "Execute a Python 3.13 script in an isolated offline sandbox (has numpy, pillow, matplotlib; no internet access). "
-                "Use for exact math, probability/poker/D&D simulations, data processing, code verification, or plotting charts. "
-                "Any .png/.jpg file saved in the current working directory (e.g. `plt.savefig('chart.png')`) is automatically sent to the Telegram chat as a photo."
+                "Execute a Python 3.13 script in an isolated offline sandbox (has numpy, pillow, matplotlib, and the `forma` CLI; no internet access). "
+                "Use for exact math, probability/poker/D&D simulations, data processing, code verification, plotting charts, or creating looping animated GIFs. "
+                "Any .png/.jpg/.gif file saved in the current working directory (e.g. `plt.savefig('chart.png')` or `imgs[0].save('spin.gif', save_all=True, append_images=imgs[1:], duration=60, loop=0)`) is automatically sent to the Telegram chat (GIFs play as looping animations)."
             ),
             "parameters": {
                 "type": "object",
@@ -308,6 +308,8 @@ AI_TOOLS: list[dict[str, Any]] = [
             "description": (
                 "Compile a Forma 3D modeling script (`.forma`) into a 3D file (.stl, .glb, .obj, .step, .3mf), "
                 "a 4-view studio PNG preview render, and an optional SVG blueprint. "
+                "Uses pipe syntax, e.g.: `part = box(4, 2, 0.4) | cut(cyl(0.5, 1)) | move(0, 0, 1)`. "
+                "Call `forma_spec` first to verify exact primitives/transforms. "
                 "The preview image and 3D model file are automatically sent directly to the Telegram chat."
             ),
             "parameters": {

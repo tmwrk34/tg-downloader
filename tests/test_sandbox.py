@@ -60,6 +60,23 @@ def test_sandbox_execute_code_captures_generated_png():
     assert raw.startswith(b"\x89PNG")
 
 
+def test_sandbox_execute_code_captures_animated_gif():
+    code = (
+        "from PIL import Image\n"
+        "f1 = Image.new('RGB', (16, 16), color=(255, 0, 0))\n"
+        "f2 = Image.new('RGB', (16, 16), color=(0, 0, 255))\n"
+        "f1.save('spin.gif', save_all=True, append_images=[f2], duration=100, loop=0)\n"
+        "print('gif_ok')\n"
+    )
+    res = execute_code(code, timeout=8)
+    assert res["ok"] is True
+    assert res["stdout"] == "gif_ok"
+    assert len(res["images"]) == 1
+    assert res["images"][0]["filename"] == "spin.gif"
+    raw = base64.b64decode(res["images"][0]["data_b64"])
+    assert raw.startswith(b"GIF8")
+
+
 @pytest.mark.asyncio
 async def test_sandbox_client_decodes_images():
     client = PythonSandboxClient(sandbox_url="http://python-sandbox:8090")
