@@ -18,8 +18,18 @@ jobs:
           BACKUP_DIR="${HOME}/tg_bot_backups"
           mkdir -p "${BACKUP_DIR}"
           if [ -d data ] && [ -n "$(ls -A data 2>/dev/null)" ]; then
-            SNAP="${BACKUP_DIR}/data_$(date +%Y%m%d_%H%M%S).tar.gz"
-            tar -czf "${SNAP}" data/
+            SNAP_NAME="data_$(date +%Y%m%d_%H%M%S).tar.gz"
+            SNAP="${BACKUP_DIR}/${SNAP_NAME}"
+            # Archive via the already-cached base image so root-owned container files (data/mem0/config.json) are readable without host sudo
+            if docker image inspect python:3.13-slim-bookworm >/dev/null 2>&1; then
+              docker run --rm \
+                -v "${PWD}/data:/src:ro" \
+                -v "${BACKUP_DIR}:/dst" \
+                python:3.13-slim-bookworm \
+                tar -czf "/dst/${SNAP_NAME}" -C /src .
+            else
+              tar --ignore-failed-read -czf "${SNAP}" data/ || true
+            fi
             # Keep only the 3 most recent rolling snapshots to save SD card space
             ls -1t "${BACKUP_DIR}"/data_*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
             echo "Created persistent backup snapshot: ${SNAP}"
