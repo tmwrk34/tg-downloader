@@ -47,11 +47,32 @@ TTS_VOICES: tuple[TTSVoice, ...] = (
         sample_text="Привіт! Я Поліна, ось мій голос для нашого чату. Якщо подобається — обирай мене!",
     ),
     TTSVoice(
-        voice_id="ru-RU-DmitryNeural",
-        name="🗣 Дмитро",
-        lang="Русский",
+        voice_id="en-US-AndrewMultilingualNeural",
+        name="🌍 Andrew",
+        lang="Мультимовний",
         gender="чоловічий",
-        sample_text="Привет! Я Дмитрий, вот так звучит мой голос в этом чате. Если заходит — жми Принять!",
+        sample_text="Привіт! Я Andrew, мультимовний голос — вільно говорю українською та англійською. Якщо підходить — тисни Прийняти!",
+    ),
+    TTSVoice(
+        voice_id="en-US-EmmaMultilingualNeural",
+        name="🌍 Emma",
+        lang="Мультимовний",
+        gender="жіночий",
+        sample_text="Привіт! Я Emma, мультимовний голос — легко перемикаюсь між українською та англійською. Якщо подобається — обирай мене!",
+    ),
+    TTSVoice(
+        voice_id="en-US-BrianMultilingualNeural",
+        name="🌍 Brian",
+        lang="Мультимовний",
+        gender="чоловічий, глибокий",
+        sample_text="Привіт! Я Brian, маю спокійний глибокий голос для нашого чату. Якщо заходить — тисни Прийняти!",
+    ),
+    TTSVoice(
+        voice_id="en-US-AvaMultilingualNeural",
+        name="🌍 Ava",
+        lang="Мультимовний",
+        gender="жіночий, м'який",
+        sample_text="Привіт! Я Ava, м'який мультимовний голос. Якщо подобається, як я звучу — обирай мене!",
     ),
     TTSVoice(
         voice_id="ru-RU-SvetlanaNeural",
@@ -59,34 +80,6 @@ TTS_VOICES: tuple[TTSVoice, ...] = (
         lang="Русский",
         gender="жіночий",
         sample_text="Привет! Я Светлана, так я буду озвучивать сообщения в нашем чате. Если нравится — выбирай меня!",
-    ),
-    TTSVoice(
-        voice_id="en-US-GuyNeural",
-        name="🇺🇸 Guy",
-        lang="English US",
-        gender="male",
-        sample_text="Hey there! I'm Guy, and this is how my voice sounds in your Telegram chat.",
-    ),
-    TTSVoice(
-        voice_id="en-US-AriaNeural",
-        name="🇺🇸 Aria",
-        lang="English US",
-        gender="female",
-        sample_text="Hey there! I'm Aria, and this is how my voice sounds in your Telegram chat.",
-    ),
-    TTSVoice(
-        voice_id="en-GB-RyanNeural",
-        name="🇬🇧 Ryan",
-        lang="English UK",
-        gender="male",
-        sample_text="Hello! I'm Ryan, ready to narrate your messages with a British accent.",
-    ),
-    TTSVoice(
-        voice_id="en-GB-SoniaNeural",
-        name="🇬🇧 Sonia",
-        lang="English UK",
-        gender="female",
-        sample_text="Hello! I'm Sonia, ready to voice your messages with a British accent.",
     ),
 )
 
@@ -193,21 +186,31 @@ async def synthesize_speech_mp3(
     norm_rate = _normalize_rate(rate)
     norm_pitch = _normalize_pitch(pitch)
 
-    communicate = edge_tts.Communicate(
-        cleaned,
-        voice=target_voice,
-        rate=norm_rate,
-        pitch=norm_pitch,
-    )
-    chunks: list[bytes] = []
-    async for chunk in communicate.stream():
-        if chunk.get("type") == "audio" and chunk.get("data"):
-            chunks.append(chunk["data"])
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            communicate = edge_tts.Communicate(
+                cleaned,
+                voice=target_voice,
+                rate=norm_rate,
+                pitch=norm_pitch,
+            )
+            chunks: list[bytes] = []
+            async for chunk in communicate.stream():
+                if chunk.get("type") == "audio" and chunk.get("data"):
+                    chunks.append(chunk["data"])
 
-    mp3_bytes = b"".join(chunks)
-    if not mp3_bytes:
-        raise RuntimeError(f"Edge TTS returned empty audio for voice '{target_voice}'.")
-    return mp3_bytes
+            mp3_bytes = b"".join(chunks)
+            if mp3_bytes:
+                return mp3_bytes
+            last_exc = RuntimeError(f"Edge TTS returned empty audio for voice '{target_voice}'.")
+        except Exception as exc:
+            last_exc = exc
+        if attempt == 0:
+            await asyncio.sleep(0.6)
+
+    assert last_exc is not None
+    raise last_exc
 
 
 async def synthesize_voice_ogg(

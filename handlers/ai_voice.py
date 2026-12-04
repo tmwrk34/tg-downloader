@@ -190,15 +190,24 @@ async def voice_callback_handler(callback: CallbackQuery) -> None:
     if action == "nav":
         await callback.answer(f"🎙 {voice.name}...")
         cfg = await bot.munito_service.get_chat_config(target_chat_id)
+        caption = format_voice_preview_caption(idx, cfg.tts_voice)
+        keyboard = build_voice_picker_keyboard(target_chat_id, idx)
         try:
             preview_ogg = await get_voice_preview_ogg(voice.voice_id)
         except Exception as exc:
             logger.warning("Failed to synthesize voice preview for %s: %s", voice.voice_id, exc)
-            await callback.answer(f"❌ Помилка TTS: {exc}", show_alert=True)
+            if target_msg:
+                with contextlib.suppress(Exception):
+                    await target_msg.edit_caption(
+                        caption=(
+                            f"{caption}\n\n"
+                            "⚠️ <i>Прев'ю цього голосу тимчасово недоступне — тисни Далі ➡️ або Назад ⬅️.</i>"
+                        ),
+                        reply_markup=keyboard,
+                        parse_mode="HTML",
+                    )
             return
 
-        caption = format_voice_preview_caption(idx, cfg.tts_voice)
-        keyboard = build_voice_picker_keyboard(target_chat_id, idx)
         if target_msg:
             await target_msg.answer_voice(
                 voice=BufferedInputFile(preview_ogg, filename=f"preview_{idx + 1}.ogg"),
