@@ -67,6 +67,15 @@ MAX_TOOL_ROUNDS_HARD_CAP = 60
 DEFAULT_MAX_TOOL_ROUNDS = 60
 
 
+class _ModelUnavailableError(RuntimeError):
+    """Raised when a specific model returns HTTP 429 (rate limit) or 503 (overloaded)."""
+
+    def __init__(self, message: str, *, status: int, model: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.model = model
+
+
 def resolve_default_ai_db() -> str:
     """Resolve the default SQLite path for AI assistant, falling back to local dir if data/ is not writable."""
     return resolve_db_path("AI_DB", "ai.db", ".write_test_ai")
@@ -721,14 +730,23 @@ class MunitoAIService(SQLiteWALService):
                             )
                             await asyncio.sleep(wait_s)
                             continue
-                        logger.warning("Munito AI error: 429 Rate limit exceeded")
-                        raise RuntimeError(
-                            "Munito AI rate limit reached. Please wait a minute before retrying."
+                        logger.warning(
+                            "Munito AI error: 429 Rate limit exceeded (model=%s)", target_model
+                        )
+                        raise _ModelUnavailableError(
+                            "Munito AI rate limit reached. Please wait a minute before retrying.",
+                            status=429,
+                            model=target_model,
                         )
                     if resp.status == 503:
-                        logger.warning("Munito AI error: 503 Service unavailable / no capacity")
-                        raise RuntimeError(
-                            "The model is currently overloaded on Munito servers. Please try again later."
+                        logger.warning(
+                            "Munito AI error: 503 Service unavailable / no capacity (model=%s)",
+                            target_model,
+                        )
+                        raise _ModelUnavailableError(
+                            "The model is currently overloaded on Munito servers. Please try again later.",
+                            status=503,
+                            model=target_model,
                         )
                     if resp.status >= 400:
                         err_body = await resp.text()
@@ -1187,6 +1205,7 @@ class MunitoAIService(SQLiteWALService):
         user_name: str | None = None,
         attached_images: list[dict[str, Any]] | None = None,
         attached_files: list[dict[str, Any]] | None = None,
+        allow_fallback: bool | None = None,
     ) -> str:
         """
         Generate completion from Munito AI with optional referenced text or image context.
@@ -1337,17 +1356,69 @@ class MunitoAIService(SQLiteWALService):
             payload.get("max_tokens"),
         )
 
+        use_fallback = (
+            ("PYTEST_CURRENT_TEST" not in os.environ)
+            if allow_fallback is None
+            else bool(allow_fallback)
+        )
+        candidate_models = [target_model]
+        if use_fallback:
+            for m in AVAILABLE_MODELS:
+                if m not in candidate_models:
+                    candidate_models.append(m)
+
+        original_model = target_model
+        fallback_reason: str | None = None
+
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            data, (p_tok, c_tok, t_tok) = await self._send_completion_request(
-                session=session,
-                url=url,
-                payload=payload,
-                headers=headers,
-                chat_id=chat_id,
-                target_model=target_model,
-                reasoning_info=reasoning_info,
-                vision_info=vision_info,
-            )
+            data: dict[str, Any] | None = None
+            p_tok = c_tok = t_tok = 0
+            last_unavail_err: _ModelUnavailableError | None = None
+
+            for idx, cand_model in enumerate(candidate_models):
+                attempt_payload = dict(payload)
+                attempt_payload["model"] = cand_model
+                if "deepseek" not in cand_model.lower():
+                    attempt_payload.pop("reasoning_effort", None)
+                cand_reasoning = attempt_payload.get("reasoning_effort", "n/a")
+                try:
+                    data, (p_tok, c_tok, t_tok) = await self._send_completion_request(
+                        session=session,
+                        url=url,
+                        payload=attempt_payload,
+                        headers=headers,
+                        chat_id=chat_id,
+                        target_model=cand_model,
+                        reasoning_info=cand_reasoning,
+                        vision_info=vision_info,
+                    )
+                    target_model = cand_model
+                    payload = attempt_payload
+                    reasoning_info = cand_reasoning
+                    if idx > 0 and last_unavail_err is not None:
+                        reason_word = (
+                            "rate limit (429)"
+                            if last_unavail_err.status == 429
+                            else "overloaded (503)"
+                        )
+                        fallback_reason = (
+                            f"⚠️ *`{original_model.split('/')[-1]}` failed ({reason_word}) "
+                            f"— switched to `{target_model.split('/')[-1]}`.*"
+                        )
+                    break
+                except _ModelUnavailableError as err:
+                    last_unavail_err = err
+                    if idx < len(candidate_models) - 1:
+                        logger.warning(
+                            "Model %s unavailable (HTTP %d), falling back to %s",
+                            cand_model,
+                            err.status,
+                            candidate_models[idx + 1],
+                        )
+                        continue
+                    raise
+
+            assert data is not None
 
             choices = data.get("choices") or []
             if not choices:
@@ -1439,6 +1510,9 @@ class MunitoAIService(SQLiteWALService):
             reply_result = "<i>(Model returned an empty response)</i>"
         else:
             reply_result = str(content).strip()
+
+        if fallback_reason:
+            reply_result = f"{fallback_reason}\n\n{reply_result}"
 
         if chat_id is not None and cfg is not None and cfg.context_size > 0:
             hist_user_text = (

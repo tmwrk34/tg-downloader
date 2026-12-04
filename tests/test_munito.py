@@ -1181,3 +1181,38 @@ async def test_munito_tool_calling_invalid_expression(tmp_path: Path):
         assert "error" in tool_msg["content"]
 
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_generate_reply_model_fallback_on_429(tmp_path):
+    db_file = tmp_path / "test_fallback.db"
+    svc = MunitoAIService(api_key="test_key", db_path=db_file)
+
+    mock_429 = AsyncMock()
+    mock_429.status = 429
+    mock_429.headers = {}
+    mock_429.__aenter__.return_value = mock_429
+
+    mock_ok = AsyncMock()
+    mock_ok.status = 200
+    mock_ok.json.return_value = {
+        "choices": [{"message": {"role": "assistant", "content": "Fallback reply works!"}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+    mock_ok.__aenter__.return_value = mock_ok
+
+    mock_session = AsyncMock()
+    mock_session.post = MagicMock(side_effect=[mock_429, mock_ok])
+    mock_session.__aenter__.return_value = mock_session
+
+    with patch("aiohttp.ClientSession", return_value=mock_session):
+        reply = await svc.generate_reply("test fallback", allow_fallback=True)
+
+    assert "Fallback reply works!" in reply
+    assert "rate limit (429)" in reply
+    assert "switched to" in reply
+    assert mock_session.post.call_count == 2
+    first_model = mock_session.post.call_args_list[0][1]["json"]["model"]
+    second_model = mock_session.post.call_args_list[1][1]["json"]["model"]
+    assert first_model != second_model
+    svc.close()
