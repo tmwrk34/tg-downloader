@@ -382,14 +382,61 @@ def _paste_clipped_iris(
     _paste_rgba_safe(canvas, temp, eye_x, eye_y)
 
 
+def _affine_move_rotate(
+    img: Image.Image,
+    dx: float,
+    dy: float,
+    angle_deg: float,
+    pivot: tuple[float, float],
+) -> Image.Image:
+    """
+    Apply sub-pixel translation `(dx, dy)` and rotation `angle_deg` around `pivot`
+    in a single bilinear affine pass (eliminates integer-pixel stepping/jitter).
+    """
+    if abs(dx) < 1e-3 and abs(dy) < 1e-3 and abs(angle_deg) < 1e-3:
+        return img
+
+    rad = math.radians(-angle_deg)  # PIL rotate is CCW; inverse map uses -angle
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+    px, py = pivot
+
+    # Inverse mapping: dst(x, y) -> src(x', y')
+    # Rotate around (px + dx, py + dy) back to (px, py)
+    cx = px + dx
+    cy = py + dy
+    a = cos_a
+    b = sin_a
+    c = px - a * cx - b * cy
+    d = -sin_a
+    e = cos_a
+    f = py - d * cx - e * cy
+
+    return img.transform(
+        img.size,
+        Image.Transform.AFFINE,
+        (a, b, c, d, e, f),
+        resample=Image.Resampling.BILINEAR,
+    )
+
+
+def _blend_alpha(img: Image.Image, weight: float) -> Image.Image:
+    """Return a copy of `img` with its alpha channel scaled by `weight` in `[0.0, 1.0]`."""
+    if weight >= 0.995:
+        return img
+    out = img.copy()
+    alpha = out.getchannel("A").point(lambda v: int(v * weight))
+    out.putalpha(alpha)
+    return out
+
+
 class RigAnimator:
     """
     Stateful procedural 2.5D animator driving a `LivLivRig` across frames using:
-    - Second-order spring-damper physics (head yaw/pitch/roll + front/back hair inertia)
-    - Speech onset detection (emphasis nods, head tilts, eyebrow raises)
-    - Natural eye saccades + double-blinks
-    - 5-viseme lip-sync (`closed`, `half`, `open`, `round`, `wide`)
-    - Layered facial expressions (`neutral`, `smile`, `shy`, `angry`, `sad`)
+    - Critically-damped spring-damper physics (silky head yaw/pitch/roll + hair inertia)
+    - Sub-pixel bilinear affine transforms (zero 1px stepping jitter)
+    - Continuous linear crossfaded 5-viseme lip-sync (zero frame-to-frame mouth flicker)
+    - Smooth 6-frame bell-curve blinking & crossfaded facial expressions (zero eye strobing)
     """
 
     def __init__(
@@ -404,26 +451,32 @@ class RigAnimator:
         self.dt = 1.0 / float(fps)
         self.emotion = emotion if emotion in VALID_EMOTIONS else "neutral"
 
-        # Springs for organic motion
-        self.head_yaw = Spring1D(stiffness=42.0, damping=9.5)
-        self.head_pitch = Spring1D(stiffness=55.0, damping=10.0)
-        self.head_roll = Spring1D(stiffness=34.0, damping=8.0)
-        self.brow_lift = Spring1D(stiffness=75.0, damping=12.0)
-        self.gaze_x = Spring1D(stiffness=110.0, damping=16.0)
-        self.gaze_y = Spring1D(stiffness=110.0, damping=16.0)
+        # Critically-damped springs (ζ ≈ 1.0) for fluid, cinema-smooth motion
+        self.head_yaw = Spring1D(stiffness=18.0, damping=8.5)
+        self.head_pitch = Spring1D(stiffness=24.0, damping=9.8)
+        self.head_roll = Spring1D(stiffness=16.0, damping=8.0)
+        self.brow_lift = Spring1D(stiffness=32.0, damping=11.0)
+        self.gaze_x = Spring1D(stiffness=45.0, damping=13.5)
+        self.gaze_y = Spring1D(stiffness=45.0, damping=13.5)
 
-        # Hair secondary-motion springs (slower stiffness = visible bounce & follow-through)
-        self.hair_front_x = Spring1D(stiffness=78.0, damping=8.5)
-        self.hair_front_y = Spring1D(stiffness=78.0, damping=8.5)
-        self.hair_back_x = Spring1D(stiffness=36.0, damping=5.2)
-        self.hair_back_y = Spring1D(stiffness=36.0, damping=5.2)
+        # Hair secondary-motion springs (gentle inertia follow-through)
+        self.hair_front_x = Spring1D(stiffness=36.0, damping=10.5)
+        self.hair_front_y = Spring1D(stiffness=36.0, damping=10.5)
+        self.hair_back_x = Spring1D(stiffness=22.0, damping=8.0)
+        self.hair_back_y = Spring1D(stiffness=22.0, damping=8.0)
 
-        # Deterministic pseudo-random state for natural saccades & blinks
+        # Smooth continuous mouth & expression state (prevents snapping/flicker)
+        self._mouth_open = 0.0
+        self._smooth_zcr = 0.45
+        self._vowel_shape = 2  # 2 = open ('а'), 3 = round ('о/у')
+        self._vowel_hold_frames = 0
+        self._expr_weight = 1.0 if self.emotion in ("shy", "angry", "sad") else 0.0
+
+        # Calm, natural gaze & blink timers
         self._gaze_target = (0.0, 0.0)
-        self._next_saccade_t = 0.8
-        self._next_blink_t = 1.9
-        self._blink_frames_left = 0
-        self._double_blink_pending = False
+        self._next_saccade_t = 1.4
+        self._next_blink_t = 3.2
+        self._blink_step = -1  # -1 = idle, 0..5 = smooth 6-frame blink curve
         self._tilt_sign = 1.0
 
         # Index eye layers for iris clipping
@@ -431,24 +484,52 @@ class RigAnimator:
             layer.layer_id: layer for layer in rig.layers if layer.role in ("eye_L", "eye_R")
         }
 
-    def _select_viseme(self, loud: float, zcr: float, frame_idx: int) -> int:
-        """Map `(loudness, zero_crossing_rate)` to LivLiv's 5 mouth visemes."""
-        if loud < 0.10:
-            return 0  # closed
-        if loud < 0.24:
-            return 1  # half
-        if loud < 0.48:
-            if zcr < 0.34:
-                return 3  # round ('о'/'у')
-            if zcr > 0.72:
-                return 4  # wide ('і'/'с')
-            return 1 if (frame_idx % 4 == 0) else 2  # half / open
-        # Strong vowel peak: big expressive 'open' ('а') or 'round' ('о'/'у')
-        if zcr < 0.30:
-            return 3  # round
-        if zcr > 0.78:
-            return 4  # wide
-        return 2  # open
+    def _compute_mouth_frame(
+        self,
+        frames: list[Image.Image],
+        loud: float,
+        zcr: float,
+    ) -> Image.Image:
+        """
+        Produce a linearly interpolated mouth sprite from `mouth_f0..f4` so opening and
+        closing transitions smoothly across frames instead of snapping/flickering.
+        """
+        # Smooth continuous mouth openness in [0.0, 1.0]
+        target_open = max(0.0, min(1.0, (loud - 0.06) / 0.72))
+        alpha = 0.34 if target_open > self._mouth_open else 0.22
+        self._mouth_open += alpha * (target_open - self._mouth_open)
+
+        # Heavily smoothed spectral ZCR with hysteresis to hold vowel shape steadily
+        self._smooth_zcr += 0.16 * (zcr - self._smooth_zcr)
+        if self._vowel_hold_frames > 0:
+            self._vowel_hold_frames -= 1
+        elif self._mouth_open > 0.22:
+            if self._smooth_zcr < 0.30 and self._vowel_shape != 3:
+                self._vowel_shape = 3  # round ('о'/'у')
+                self._vowel_hold_frames = 5
+            elif self._smooth_zcr > 0.38 and self._vowel_shape != 2:
+                self._vowel_shape = 2  # open ('а'/'е')
+                self._vowel_hold_frames = 5
+
+        n = len(frames)
+        if n < 3:
+            return frames[0]
+
+        closed_img = frames[0]
+        half_img = frames[1]
+        peak_idx = min(self._vowel_shape, n - 1)
+        peak_img = frames[peak_idx]
+
+        m = self._mouth_open
+        if m <= 0.04:
+            return closed_img
+        if m < 0.38:
+            frac = (m - 0.04) / 0.34
+            return Image.blend(closed_img, half_img, frac)
+        if m < 0.96:
+            frac = (m - 0.38) / 0.58
+            return Image.blend(half_img, peak_img, frac)
+        return peak_img
 
     def render_frame(
         self,
@@ -462,179 +543,158 @@ class RigAnimator:
         rig = self.rig
         size = rig.viewport_size
 
-        # 1. Emphasis impulses on stressed syllables (speech onset peaks)
-        if onset > 0.18:
-            self._tilt_sign = -self._tilt_sign if (frame_idx % 3 == 0) else self._tilt_sign
-            self.head_pitch.velocity += min(18.0, onset * 34.0)
-            self.head_roll.velocity += self._tilt_sign * min(14.0, onset * 24.0)
-            self.brow_lift.velocity += min(24.0, onset * 45.0)
-            # Snap gaze back to camera on emphasized words
-            self._gaze_target = (0.0, -0.08)
+        # 1. Gentle emphasis impulses on major stressed syllables (no jerky twitching)
+        if onset > 0.26:
+            self._tilt_sign = -self._tilt_sign if (frame_idx % 4 == 0) else self._tilt_sign
+            self.head_pitch.velocity += min(9.5, onset * 16.0)
+            self.head_roll.velocity += self._tilt_sign * min(7.0, onset * 12.0)
+            self.brow_lift.velocity += min(12.0, onset * 20.0)
+            self._gaze_target = (0.0, -0.04)
 
-        # 2. Organic idle sway + emotion-specific posture bias (tightly coupled to neck pivot)
+        # 2. Fluid organic sway + emotion posture bias
         emotion_roll_bias = {
-            "smile": 1.2,
-            "shy": -2.4,
+            "smile": 1.0,
+            "shy": -2.2,
             "angry": -1.0,
-            "sad": 2.0,
+            "sad": 1.8,
             "neutral": 0.0,
         }[self.emotion]
         emotion_pitch_bias = {
-            "smile": -1.0,
-            "shy": 2.2,
-            "angry": 1.5,
-            "sad": 2.8,
+            "smile": -0.8,
+            "shy": 1.8,
+            "angry": 1.2,
+            "sad": 2.4,
             "neutral": 0.0,
         }[self.emotion]
 
         yaw_target = (
-            math.sin(t * 0.85) * 3.0 + math.sin(t * 1.9) * 1.5 + math.sin(t * 3.1) * loud * 2.2
+            math.sin(t * 0.72) * 2.6 + math.sin(t * 1.45) * 1.2 + math.sin(t * 2.1) * loud * 1.4
         )
-        pitch_target = emotion_pitch_bias + math.sin(t * 1.4) * 1.6 - loud * 3.2
+        pitch_target = emotion_pitch_bias + math.sin(t * 1.15) * 1.4 - loud * 2.4
         roll_target = (
-            emotion_roll_bias + math.sin(t * 0.72 + 0.6) * 1.9 + math.sin(t * 2.15) * loud * 2.0
+            emotion_roll_bias + math.sin(t * 0.62 + 0.5) * 1.7 + math.sin(t * 1.65) * loud * 1.4
         )
         brow_target = (
-            loud * 2.2
-            + (1.2 if self.emotion == "smile" else 0.0)
-            + (-1.0 if self.emotion == "angry" else 0.0)
+            loud * 1.8
+            + (1.0 if self.emotion == "smile" else 0.0)
+            + (-0.9 if self.emotion == "angry" else 0.0)
         )
 
-        # 3. Eye saccades (natural glances every 1.1–2.4s)
+        # 3. Calm, natural eye saccades every 1.8–3.2s
         if t >= self._next_saccade_t:
-            phase = math.sin(frame_idx * 1.73 + 0.5)
-            phase2 = math.cos(frame_idx * 2.41 + 1.1)
-            if loud > 0.25:
-                # Mostly eye-contact while speaking, subtle horizontal glance
-                self._gaze_target = (phase * 0.42, phase2 * 0.22)
+            phase = math.sin(frame_idx * 1.31 + 0.4)
+            phase2 = math.cos(frame_idx * 1.97 + 0.9)
+            if loud > 0.22:
+                self._gaze_target = (phase * 0.30, phase2 * 0.14)
             else:
-                # Slightly wider thinking glance during pauses
-                self._gaze_target = (phase * 0.75, phase2 * 0.35)
-            self._next_saccade_t = t + 1.15 + 0.9 * abs(math.sin(frame_idx * 0.91))
+                self._gaze_target = (phase * 0.52, phase2 * 0.22)
+            self._next_saccade_t = t + 1.8 + 1.4 * abs(math.sin(frame_idx * 0.73))
 
-        # 4. Natural blinking (with occasional double-blink)
-        if self._blink_frames_left > 0:
-            self._blink_frames_left -= 1
-            is_blinking = True
-            if self._blink_frames_left == 0 and self._double_blink_pending:
-                self._double_blink_pending = False
-                self._next_blink_t = t + 0.22
-        elif t >= self._next_blink_t and loud < 0.65:
-            self._blink_frames_left = 3  # ~125ms blink
-            is_blinking = True
-            self._double_blink_pending = frame_idx % 5 == 0
-            self._next_blink_t = t + 2.4 + 1.6 * abs(math.cos(frame_idx * 0.37))
+        # 4. Smooth 6-frame bell-curve blink every 3.6–5.2s (never flickers!)
+        blink_curve = (0.35, 0.85, 1.0, 1.0, 0.65, 0.25)
+        if self._blink_step >= 0:
+            blink_weight = blink_curve[self._blink_step]
+            self._blink_step += 1
+            if self._blink_step >= len(blink_curve):
+                self._blink_step = -1
+        elif t >= self._next_blink_t and loud < 0.75:
+            self._blink_step = 0
+            blink_weight = blink_curve[0]
+            self._next_blink_t = t + 3.6 + 1.6 * abs(math.cos(frame_idx * 0.31))
         else:
-            is_blinking = False
+            blink_weight = 0.0
 
-        # 5. Advance all springs & clamp offsets tightly so layers NEVER detach
+        # 5. Smooth continuous expression weight (NO loudness-triggered eye strobing!)
+        if self.emotion == "smile":
+            # Gentle periodic smile windows (1.1s smile every 4.2s) with smooth crossfade
+            target_expr = 1.0 if (t % 4.2) < 1.1 else 0.0
+        elif self.emotion != "neutral":
+            target_expr = 1.0
+        else:
+            target_expr = 0.0
+        self._expr_weight += 0.16 * (target_expr - self._expr_weight)
+        expr_w = self._expr_weight
+
+        # 6. Advance all springs
         yaw = self.head_yaw.step(yaw_target, self.dt)
         pitch = self.head_pitch.step(pitch_target, self.dt)
-        roll_deg = max(-4.5, min(4.5, self.head_roll.step(roll_target, self.dt)))
-        brow_dy = max(-2.2, min(2.8, self.brow_lift.step(brow_target, self.dt)))
+        roll_deg = max(-4.0, min(4.0, self.head_roll.step(roll_target, self.dt)))
+        brow_dy = max(-2.0, min(2.4, self.brow_lift.step(brow_target, self.dt)))
         gx = max(-1.0, min(1.0, self.gaze_x.step(self._gaze_target[0], self.dt)))
         gy = max(-1.0, min(1.0, self.gaze_y.step(self._gaze_target[1], self.dt)))
 
-        # Subtle, neck-locked head shift relative to shoulders
-        head_tx = max(-2.5, min(2.5, yaw * 0.35))
-        head_ty = max(-3.2, min(2.6, pitch * 0.40))
+        head_tx = max(-2.4, min(2.4, yaw * 0.34))
+        head_ty = max(-3.0, min(2.4, pitch * 0.38))
 
-        # Gentle hair secondary motion (tightly clamped so hair stays glued to skull)
-        wind_x = math.sin(t * 1.65) * 1.1 + math.sin(t * 3.3) * 0.4
-        hf_x = max(-1.8, min(1.8, self.hair_front_x.step(yaw * 0.16 + wind_x * 0.35, self.dt)))
-        hf_y = max(-1.2, min(1.2, self.hair_front_y.step(pitch * 0.14, self.dt)))
-        hb_x = max(-2.2, min(2.2, self.hair_back_x.step(-yaw * 0.18 + wind_x * 0.65, self.dt)))
-        hb_y = max(-1.6, min(1.6, self.hair_back_y.step(-pitch * 0.14, self.dt)))
+        wind_x = math.sin(t * 1.25) * 0.9 + math.sin(t * 2.5) * 0.3
+        hf_x = max(-1.6, min(1.6, self.hair_front_x.step(yaw * 0.14 + wind_x * 0.3, self.dt)))
+        hf_y = max(-1.0, min(1.0, self.hair_front_y.step(pitch * 0.12, self.dt)))
+        hb_x = max(-2.0, min(2.0, self.hair_back_x.step(-yaw * 0.16 + wind_x * 0.55, self.dt)))
+        hb_y = max(-1.4, min(1.4, self.hair_back_y.step(-pitch * 0.12, self.dt)))
 
-        # Breathing body motion
-        breath_y = math.sin(t * 1.85) * 1.8 - loud * 1.2
-        body_x = max(-1.5, min(1.5, yaw * 0.15))
+        breath_y = math.sin(t * 1.55) * 1.6 - loud * 0.9
+        body_x = max(-1.4, min(1.4, yaw * 0.14))
 
-        viseme = self._select_viseme(loud, zcr, frame_idx)
-
-        # Dynamic expression pulsing:
-        # `smile` closes the eyes, so pulse it on opening/beats instead of freezing eyes shut all clip.
-        if self.emotion == "smile":
-            cycle = t % 3.2
-            use_expr = (cycle < 0.75) or (loud > 0.78)
-        else:
-            use_expr = self.emotion != "neutral"
-
-        # 6. Composite backdrop + back_hair (locked to head tilt!) + body + head
+        # 7. Composite layers onto back_canvas, body_canvas, and head_canvas
         canvas = rig.backdrop.copy()
         back_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        body_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         head_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
-        # Track whether an active expression already drew custom brows
-        expr_drew_brows = False
+        # Pre-compute eye open/closed sub-buffers so blinks crossfade smoothly
+        open_eyes_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        closed_eyes_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        eyes_flushed = False
         has_back_hair = False
+        has_body = False
+        expr_drew_brows = False
+
+        def _flush_eyes() -> None:
+            nonlocal eyes_flushed
+            if eyes_flushed:
+                return
+            eyes_flushed = True
+            # Base eyes fade out smoothly as expression overlay fades in
+            base_vis = 1.0 - expr_w
+            if base_vis <= 0.01:
+                return
+            open_w = base_vis * (1.0 - blink_weight)
+            closed_w = base_vis * blink_weight
+            if open_w > 0.01:
+                head_canvas.alpha_composite(_blend_alpha(open_eyes_canvas, open_w))
+            if closed_w > 0.01:
+                head_canvas.alpha_composite(_blend_alpha(closed_eyes_canvas, closed_w))
 
         for layer in rig.layers:
-            # --- Back hair (drawn on back_canvas so it tilts WITH the head behind the body) ---
             if layer.group == "hair_back":
-                _paste_rgba_safe(
-                    back_canvas,
-                    layer.image,
-                    layer.x + hb_x,
-                    layer.y + hb_y,
-                )
+                _paste_rgba_safe(back_canvas, layer.image, layer.x, layer.y)
                 has_back_hair = True
                 continue
 
             if layer.group == "body":
-                if has_back_hair:
-                    if abs(roll_deg) > 0.08:
-                        back_canvas = back_canvas.rotate(
-                            roll_deg * 0.85,
-                            resample=Image.Resampling.BILINEAR,
-                            center=rig.head_pivot,
-                        )
-                    _paste_rgba_safe(
-                        canvas,
-                        back_canvas,
-                        body_x + head_tx * 0.9,
-                        breath_y + head_ty * 0.9,
-                    )
-                    has_back_hair = False
-                _paste_rgba_safe(canvas, layer.image, layer.x + body_x, layer.y + breath_y)
+                _paste_rgba_safe(body_canvas, layer.image, layer.x, layer.y)
+                has_body = True
                 continue
 
-            # --- Head / Face / Hair layers (drawn on head_canvas so whole head tilts together) ---
-            if layer.role == "expr":
-                if use_expr and layer.expression == self.emotion:
-                    img = layer.talk_image if (viseme >= 1 and layer.talk_image) else layer.image
-                    _paste_rgba_safe(head_canvas, img, layer.x, layer.y)
-                    if layer.brow_image is not None:
-                        _paste_rgba_safe(head_canvas, layer.brow_image, layer.x, layer.y - brow_dy)
-                        expr_drew_brows = True
-                continue
-
-            if layer.role == "expr_brows":
-                if use_expr and layer.expression == self.emotion and not expr_drew_brows:
-                    _paste_rgba_safe(head_canvas, layer.image, layer.x, layer.y - brow_dy)
-                    expr_drew_brows = True
-                continue
-
-            # Base eye & mouth layers: skip base eyes when an active expression overlay replaces them
             if layer.role in ("lid_L", "lid_R"):
-                if not use_expr and is_blinking:
-                    _paste_rgba_safe(head_canvas, layer.image, layer.x, layer.y)
+                if blink_weight > 0.01 and expr_w < 0.99:
+                    _paste_rgba_safe(closed_eyes_canvas, layer.image, layer.x, layer.y)
                 continue
 
             if layer.role in ("eye_L", "eye_R"):
-                if not use_expr and not is_blinking:
-                    _paste_rgba_safe(head_canvas, layer.image, layer.x, layer.y)
+                if blink_weight < 0.99 and expr_w < 0.99:
+                    _paste_rgba_safe(open_eyes_canvas, layer.image, layer.x, layer.y)
                 continue
 
             if layer.role in ("iris_L", "iris_R"):
-                if not use_expr and not is_blinking:
+                if blink_weight < 0.99 and expr_w < 0.99:
                     eye_key = "eye_L" if layer.role == "iris_L" else "eye_R"
                     eye_layer = self._eye_layers.get(eye_key)
                     ix = layer.x + gx * layer.gaze_range[0]
                     iy = layer.y + gy * layer.gaze_range[1]
                     if eye_layer is not None:
                         _paste_clipped_iris(
-                            head_canvas,
+                            open_eyes_canvas,
                             layer.image,
                             ix,
                             iy,
@@ -643,26 +703,61 @@ class RigAnimator:
                             eye_layer.y,
                         )
                     else:
-                        _paste_rgba_safe(head_canvas, layer.image, ix, iy)
+                        _paste_rgba_safe(open_eyes_canvas, layer.image, ix, iy)
                 continue
 
             if layer.role == "mouth":
-                if layer.frames:
-                    m_idx = max(0, min(viseme, len(layer.frames) - 1))
-                    m_img = layer.frames[m_idx]
-                else:
-                    m_img = layer.image
-                # Keep mouth strictly anchored to face (mouth_f*.webp includes nose/chin blend)
+                _flush_eyes()
+                m_img = (
+                    self._compute_mouth_frame(layer.frames, loud, zcr)
+                    if layer.frames
+                    else layer.image
+                )
                 _paste_rgba_safe(head_canvas, m_img, layer.x, layer.y)
                 continue
 
+            if layer.role == "expr":
+                _flush_eyes()
+                if expr_w > 0.01 and layer.expression == self.emotion:
+                    # Always use talk_image (mouth cutout) so linear mouth stays visible!
+                    img = layer.talk_image if layer.talk_image is not None else layer.image
+                    _paste_rgba_safe(head_canvas, _blend_alpha(img, expr_w), layer.x, layer.y)
+                    if layer.brow_image is not None:
+                        _paste_rgba_safe(
+                            head_canvas,
+                            _blend_alpha(layer.brow_image, expr_w),
+                            layer.x,
+                            layer.y - brow_dy,
+                        )
+                        if expr_w > 0.98:
+                            expr_drew_brows = True
+                continue
+
+            if layer.role == "expr_brows":
+                if expr_w > 0.01 and layer.expression == self.emotion and not expr_drew_brows:
+                    _paste_rgba_safe(
+                        head_canvas,
+                        _blend_alpha(layer.image, expr_w),
+                        layer.x,
+                        layer.y - brow_dy,
+                    )
+                    if expr_w > 0.98:
+                        expr_drew_brows = True
+                continue
+
             if layer.layer_id == "brows":
-                if not expr_drew_brows:
-                    _paste_rgba_safe(head_canvas, layer.image, layer.x, layer.y - brow_dy)
+                base_brow_w = 1.0 - expr_w if expr_w > 0.01 else 1.0
+                if not expr_drew_brows and base_brow_w > 0.01:
+                    _paste_rgba_safe(
+                        head_canvas,
+                        _blend_alpha(layer.image, base_brow_w),
+                        layer.x,
+                        layer.y - brow_dy,
+                    )
                 continue
 
             if layer.group in ("hair_front", "hair_side"):
-                # Subtle bang sway anchored cleanly to the head
+                _flush_eyes()
                 _paste_rgba_safe(head_canvas, layer.image, layer.x + hf_x, layer.y + hf_y)
                 continue
 
@@ -678,19 +773,36 @@ class RigAnimator:
             # Face, neck_shadow, eye_L/R_skin, accessories
             _paste_rgba_safe(head_canvas, layer.image, layer.x, layer.y)
 
-        # 7. Apply smooth head tilt around neck pivot + tight 2.5D head translation
-        if abs(roll_deg) > 0.08:
-            head_canvas = head_canvas.rotate(
-                roll_deg,
-                resample=Image.Resampling.BILINEAR,
-                center=rig.head_pivot,
-            )
+        _flush_eyes()
 
-        _paste_rgba_safe(
-            canvas,
+        # 8. Composite with single-pass sub-pixel bilinear affine transforms (zero pixel-stepping!)
+        if has_back_hair:
+            back_xformed = _affine_move_rotate(
+                back_canvas,
+                body_x + head_tx * 0.9 + hb_x,
+                breath_y + head_ty * 0.9 + hb_y,
+                roll_deg * 0.85,
+                rig.head_pivot,
+            )
+            canvas.alpha_composite(back_xformed)
+
+        if has_body:
+            body_xformed = _affine_move_rotate(
+                body_canvas,
+                body_x,
+                breath_y,
+                0.0,
+                rig.head_pivot,
+            )
+            canvas.alpha_composite(body_xformed)
+
+        head_xformed = _affine_move_rotate(
             head_canvas,
             body_x + head_tx,
             breath_y + head_ty,
+            roll_deg,
+            rig.head_pivot,
         )
+        canvas.alpha_composite(head_xformed)
 
         return canvas.convert("RGB")

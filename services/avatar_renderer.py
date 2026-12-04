@@ -43,7 +43,7 @@ AVATARS_ROOT = Path(__file__).resolve().parent.parent / "assets" / "avatars"
 LIVLIV_ROOT = AVATARS_ROOT / "livliv"
 DEFAULT_AVATAR_ID = "elio"
 CIRCLE_SIZE = 384
-RENDER_FPS = 24
+RENDER_FPS = 30
 MAX_CIRCLE_SECONDS = 45.0
 PCM_SAMPLE_RATE = 16000
 
@@ -136,7 +136,7 @@ def get_avatar_preview_image(avatar_id: str) -> bytes:
         return cached
 
     rig = _get_rig(preset.avatar_id)
-    animator = RigAnimator(rig, fps=RENDER_FPS, emotion="smile")
+    animator = RigAnimator(rig, fps=RENDER_FPS, emotion="neutral")
     frame = animator.render_frame(0, loud=0.0, onset=0.0, zcr=0.0)
     buf = io.BytesIO()
     frame.save(buf, format="JPEG", quality=92)
