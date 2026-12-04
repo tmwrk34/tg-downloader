@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import aiohttp
 from aiogram import Bot
-from aiogram.types import PhotoSize
+from aiogram.types import Message, PhotoSize
+from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
+
+MAX_VISION_VIDEO_BYTES = 25 * 1024 * 1024
 
 
 def select_optimal_photo(photos: list[PhotoSize]) -> PhotoSize:
@@ -56,7 +64,15 @@ async def download_telegram_file_id(active_bot: Bot, file_id: str) -> bytes | No
         local_url = getattr(cfg, "local_bot_api_url", None) if cfg else None
         if local_url:
             rel_path = file_info.file_path.lstrip("/")
-            for marker in ("photos/", "documents/", "video/", "voice/", "video_notes/"):
+            for marker in (
+                "photos/",
+                "documents/",
+                "video/",
+                "videos/",
+                "animations/",
+                "voice/",
+                "video_notes/",
+            ):
                 if marker in rel_path:
                     rel_path = rel_path[rel_path.index(marker) :]
                     break
@@ -76,3 +92,205 @@ async def download_telegram_file_id(active_bot: Bot, file_id: str) -> bytes | No
 async def download_telegram_photo(active_bot: Bot, photo: PhotoSize) -> bytes | None:
     """Download photo bytes safely, supporting direct local filesystem access and HTTP fallback."""
     return await download_telegram_file_id(active_bot, photo.file_id)
+
+
+def _stitch_frames_grid(frames: list[Image.Image], tile_width: int = 440) -> bytes | None:
+    """Stitch 1-6 PIL frames into a clean chronological JPEG storyboard grid."""
+    if not frames:
+        return None
+    if len(frames) == 1:
+        img = frames[0].convert("RGB")
+        img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        return buf.getvalue()
+
+    cols = 2 if len(frames) <= 4 else 3
+    rows = (len(frames) + cols - 1) // cols
+
+    # Normalize all tiles to the same aspect ratio based on first frame
+    w0, h0 = frames[0].size
+    tile_h = max(120, min(640, int(tile_width * (h0 / max(w0, 1)))))
+    pad = 4
+    grid_w = cols * tile_width + (cols + 1) * pad
+    grid_h = rows * tile_h + (rows + 1) * pad
+
+    canvas = Image.new("RGB", (grid_w, grid_h), color=(18, 18, 18))
+    for idx, frame in enumerate(frames):
+        r = idx // cols
+        c = idx % cols
+        fitted = ImageOps.fit(
+            frame.convert("RGB"),
+            (tile_width, tile_h),
+            method=Image.Resampling.LANCZOS,
+        )
+        canvas.paste(fitted, (pad + c * (tile_width + pad), pad + r * (tile_h + pad)))
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+def _extract_pil_animation_frames(media_bytes: bytes, max_frames: int = 6) -> list[Image.Image]:
+    """Fallback frame extractor using Pillow for animated GIF/WebP files."""
+    frames: list[Image.Image] = []
+    try:
+        with Image.open(io.BytesIO(media_bytes)) as img:
+            n_frames = getattr(img, "n_frames", 1)
+            if n_frames <= 1:
+                frames.append(img.copy())
+                return frames
+            count = min(max_frames, n_frames)
+            indices = [int(i * (n_frames - 1) / max(count - 1, 1)) for i in range(count)]
+            for idx in indices:
+                img.seek(idx)
+                frames.append(img.convert("RGB").copy())
+    except Exception:
+        return []
+    return frames
+
+
+def extract_video_storyboard_sync(
+    media_bytes: bytes,
+    *,
+    max_frames: int = 6,
+    tile_width: int = 440,
+) -> bytes | None:
+    """
+    Extract evenly-spaced chronological keyframes from a video/GIF into a single JPEG grid.
+    Uses ffmpeg when available, with a pure-Pillow fallback for animated GIF/WebP.
+    """
+    if not media_bytes:
+        return None
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffmpeg_bin:
+        pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=max_frames)
+        return _stitch_frames_grid(pil_frames, tile_width=tile_width)
+
+    work_dir = Path(tempfile.mkdtemp(prefix="vstory_"))
+    in_path = work_dir / "input.media"
+    try:
+        in_path.write_bytes(media_bytes)
+
+        duration = 0.0
+        if ffprobe_bin:
+            try:
+                probe = subprocess.run(
+                    [
+                        ffprobe_bin,
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "default=noprint_wrappers=1:nokey=1",
+                        str(in_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                if probe.returncode == 0 and probe.stdout.strip():
+                    duration = max(0.0, float(probe.stdout.strip()))
+            except Exception:
+                duration = 0.0
+
+        target_frames = 4 if (0 < duration <= 6.0) else max_frames
+        if duration > 0.5:
+            fps = max(0.05, target_frames / duration)
+            vf = f"fps={fps:.4f},scale={tile_width}:-2"
+        else:
+            vf = f"scale={tile_width}:-2"
+
+        out_pattern = str(work_dir / "frame_%02d.jpg")
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(in_path),
+                "-vf",
+                vf,
+                "-frames:v",
+                str(target_frames),
+                "-q:v",
+                "4",
+                out_pattern,
+            ],
+            capture_output=True,
+            timeout=20,
+        )
+
+        frame_paths = sorted(work_dir.glob("frame_*.jpg"))
+        if proc.returncode == 0 and frame_paths:
+            pil_frames: list[Image.Image] = []
+            for fp in frame_paths[:max_frames]:
+                with Image.open(fp) as im:
+                    pil_frames.append(im.convert("RGB").copy())
+            return _stitch_frames_grid(pil_frames, tile_width=tile_width)
+    except Exception as exc:
+        logger.debug("ffmpeg storyboard extraction failed: %s", exc)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    # Fallback to Pillow for GIF/WebP if ffmpeg failed
+    pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=max_frames)
+    return _stitch_frames_grid(pil_frames, tile_width=tile_width)
+
+
+async def extract_message_visual_media(
+    active_bot: Bot,
+    target: Message,
+) -> tuple[bytes | None, str | None]:
+    """
+    Extract vision-ready JPEG bytes and an optional media description note from a Telegram Message.
+    Supports photos, GIFs (animations), videos, and video notes (round videos).
+    """
+    if isinstance(target.photo, list) and target.photo:
+        optimal = select_optimal_photo(target.photo)
+        data = await download_telegram_photo(active_bot, optimal)
+        return data, None
+
+    media_obj = None
+    media_label = ""
+    if isinstance(getattr(target.animation, "file_id", None), str):
+        media_obj = target.animation
+        media_label = (
+            "[Attached GIF animation — storyboard of chronological frames "
+            "arranged left-to-right, top-to-bottom]"
+        )
+    elif isinstance(getattr(target.video, "file_id", None), str):
+        media_obj = target.video
+        media_label = (
+            "[Attached video — storyboard of chronological frames "
+            "arranged left-to-right, top-to-bottom]"
+        )
+    elif isinstance(getattr(target.video_note, "file_id", None), str):
+        media_obj = target.video_note
+        media_label = (
+            "[Attached round video note — storyboard of chronological frames "
+            "arranged left-to-right, top-to-bottom]"
+        )
+
+    if media_obj is None:
+        return None, None
+
+    raw_size = getattr(media_obj, "file_size", None)
+    file_size = raw_size if isinstance(raw_size, int) else 0
+    if file_size <= MAX_VISION_VIDEO_BYTES:
+        raw_bytes = await download_telegram_file_id(active_bot, media_obj.file_id)
+        if raw_bytes:
+            storyboard = await asyncio.to_thread(extract_video_storyboard_sync, raw_bytes)
+            if storyboard:
+                return storyboard, media_label
+
+    # Fallback to Telegram's built-in thumbnail if video is huge or frame extraction failed
+    thumb = getattr(media_obj, "thumbnail", None)
+    if isinstance(getattr(thumb, "file_id", None), str):
+        thumb_bytes = await download_telegram_file_id(active_bot, thumb.file_id)
+        if thumb_bytes:
+            return thumb_bytes, "[Attached video/GIF thumbnail preview]"
+
+    return None, None

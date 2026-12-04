@@ -27,8 +27,7 @@ from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
 from utils.telegram_media import (
     download_telegram_file_id,
-    download_telegram_photo,
-    select_optimal_photo,
+    extract_message_visual_media,
 )
 from utils.typing import keep_typing
 
@@ -71,20 +70,21 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
 
     context_text: str | None = None
     image_bytes: bytes | None = None
+    media_note: str | None = None
 
-    # Check if this message is a reply to another message
+    # Check if this message is a reply to another message (photo, GIF, video, video_note, or text)
     if message.reply_to_message:
         replied = message.reply_to_message
-        if replied.photo:
-            optimal_photo = select_optimal_photo(replied.photo)
-            image_bytes = await download_telegram_photo(active_bot, optimal_photo)
-            if replied.caption:
-                context_text = replied.caption
-        elif replied.text:
+        image_bytes, media_note = await extract_message_visual_media(active_bot, replied)
+        if isinstance(replied.caption, str) and replied.caption:
+            context_text = replied.caption
+        elif isinstance(replied.text, str) and replied.text:
             context_text = replied.text
-    elif message.photo:
-        optimal_photo = select_optimal_photo(message.photo)
-        image_bytes = await download_telegram_photo(active_bot, optimal_photo)
+    if image_bytes is None:
+        image_bytes, media_note = await extract_message_visual_media(active_bot, message)
+
+    if media_note:
+        context_text = f"{media_note}\n{context_text}".strip() if context_text else media_note
 
     if not prompt and not context_text and not image_bytes:
         await safe_reply(

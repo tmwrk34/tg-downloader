@@ -9,6 +9,7 @@ import pytest
 from sandbox.server import execute_code
 from services.munito import AI_TOOLS, MunitoAIService
 from services.sandbox_client import PythonSandboxClient
+from utils.telegram_media import extract_video_storyboard_sync
 
 
 def test_ai_tools_includes_run_python():
@@ -227,3 +228,26 @@ async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
     assert attached_images == [{"bytes": fake_png, "filename": "flange_preview.png", "caption": ""}]
     assert attached_files == [{"bytes": fake_stl, "filename": "flange.stl"}]
     svc.close()
+
+
+def test_extract_video_storyboard_from_animated_gif():
+    import io
+
+    from PIL import Image
+
+    frames = [
+        Image.new("RGB", (64, 64), color=(255, 0, 0)),
+        Image.new("RGB", (64, 64), color=(0, 255, 0)),
+        Image.new("RGB", (64, 64), color=(0, 0, 255)),
+        Image.new("RGB", (64, 64), color=(255, 255, 0)),
+    ]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    gif_bytes = buf.getvalue()
+
+    storyboard = extract_video_storyboard_sync(gif_bytes)
+    assert storyboard is not None
+    assert storyboard.startswith(b"\xff\xd8")  # JPEG magic bytes
+    with Image.open(io.BytesIO(storyboard)) as grid:
+        assert grid.width > 400
+        assert grid.height > 400
