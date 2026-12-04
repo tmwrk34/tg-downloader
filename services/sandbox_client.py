@@ -128,6 +128,38 @@ class PythonSandboxClient:
         except Exception as exc:
             return {"ok": False, "error": f"Failed to reset sandbox workspace: {exc}"}
 
+    async def upload_file(
+        self,
+        session_id: str,
+        filename: str,
+        raw_bytes: bytes,
+    ) -> str | None:
+        """Upload a binary file (e.g. user photo) into the chat's persistent sandbox workspace."""
+        if not raw_bytes:
+            return None
+        endpoint = f"{self.sandbox_url}/upload"
+        client_timeout = aiohttp.ClientTimeout(total=15.0)
+        payload = {
+            "session_id": session_id,
+            "filename": filename,
+            "data_b64": base64.b64encode(raw_bytes).decode("ascii"),
+        }
+        try:
+            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+                async with session.post(
+                    endpoint,
+                    json=payload,
+                    headers={"Content-Type": "application/json"},
+                ) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = await resp.json(content_type=None)
+                    if data.get("ok"):
+                        return str(data.get("filename") or filename)
+        except Exception as exc:
+            logger.debug("Failed to upload file to sandbox (%s): %s", endpoint, exc)
+        return None
+
     async def get_forma_spec(self) -> dict[str, Any]:
         """Fetch the compact Forma 3D DSL language reference from the sandbox."""
         endpoint = f"{self.sandbox_url}/forma/spec"

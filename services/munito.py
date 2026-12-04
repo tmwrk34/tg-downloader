@@ -1237,6 +1237,21 @@ class MunitoAIService(SQLiteWALService):
             f"[{user_name}]: {full_text_prompt}" if user_name else full_text_prompt
         )
 
+        # Stage attached image into the chat's persistent sandbox workspace so run_python can process real pixels
+        if image_bytes and chat_id is not None and "PYTEST_CURRENT_TEST" not in os.environ:
+            ext = ".png" if "png" in (image_mime or "").lower() else ".jpg"
+            staged_name = await self.sandbox_client.upload_file(
+                session_id=f"chat_{chat_id}",
+                filename=f"input_image{ext}",
+                raw_bytes=image_bytes,
+            )
+            if staged_name:
+                user_display_prompt += (
+                    f"\n\n[Sandbox file ready: '{staged_name}' is saved in your persistent "
+                    f"sandbox workspace — you can open it directly in run_python with Pillow/numpy, "
+                    f"e.g. Image.open('{staged_name}').]"
+                )
+
         user_content: list[dict[str, Any]] = []
         if user_display_prompt:
             user_content.append({"type": "text", "text": user_display_prompt})

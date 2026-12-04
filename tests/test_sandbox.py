@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from sandbox.server import execute_code, reset_session
+from sandbox.server import execute_code, reset_session, upload_session_file
 from services.munito import AI_TOOLS, MunitoAIService
 from services.sandbox_client import PythonSandboxClient
 from utils.telegram_media import extract_video_storyboard_sync
@@ -275,5 +275,33 @@ def test_sandbox_persistent_session_and_reset():
         )
         assert r3["ok"] is True
         assert r3["stdout"] == "False"
+    finally:
+        reset_session(sid)
+
+
+def test_sandbox_upload_image_readable_in_python():
+    import io
+
+    from PIL import Image
+
+    sid = "test_upload_img_session"
+    reset_session(sid)
+    try:
+        img = Image.new("RGB", (40, 20), color=(10, 200, 30))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        up = upload_session_file(sid, "input_image.jpg", b64)
+        assert up["ok"] is True
+        assert up["filename"] == "input_image.jpg"
+
+        res = execute_code(
+            "from PIL import Image; im = Image.open('input_image.jpg'); print(im.size)",
+            timeout=5,
+            session_id=sid,
+        )
+        assert res["ok"] is True
+        assert res["stdout"] == "(40, 20)"
     finally:
         reset_session(sid)

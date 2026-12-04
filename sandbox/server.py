@@ -99,6 +99,33 @@ def reset_session(session_id: str | None) -> dict[str, Any]:
     return {"ok": True, "status": "already_empty", "session_id": safe_sid}
 
 
+def upload_session_file(
+    session_id: str | None,
+    filename: str,
+    data_b64: str,
+) -> dict[str, Any]:
+    """Save a base64-encoded input file (e.g. user photo) into a persistent session workspace."""
+    safe_sid = _sanitize_session_id(session_id)
+    if not safe_sid:
+        return {"ok": False, "error": "Missing or invalid session_id."}
+    clean_name = Path(str(filename or "input_image.jpg")).name
+    clean_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", clean_name).strip("._") or "input_image.jpg"
+    clean_name = clean_name[:64]
+
+    try:
+        raw = base64.b64decode(data_b64)
+    except Exception:
+        return {"ok": False, "error": "Invalid base64 payload."}
+    if not raw or len(raw) > MAX_IMAGE_BYTES:
+        return {"ok": False, "error": "File is empty or exceeds max size."}
+
+    work_dir, _ = _resolve_workspace(safe_sid)
+    target = work_dir / clean_name
+    target.write_bytes(raw)
+    os.utime(work_dir, None)
+    return {"ok": True, "filename": clean_name, "size": len(raw)}
+
+
 def _set_posix_limits(cpu_seconds: int) -> None:
     """Apply resource limits inside the child process on Linux/POSIX."""
     try:
@@ -409,7 +436,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.rstrip("/")
-        if path not in ("/execute", "/forma/eval", "/reset"):
+        if path not in ("/execute", "/forma/eval", "/reset", "/upload"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -419,7 +446,8 @@ class SandboxHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "Invalid Content-Length"})
             return
 
-        if content_len <= 0 or content_len > MAX_CODE_CHARS * 4:
+        max_body = MAX_IMAGE_BYTES * 2 if path == "/upload" else MAX_CODE_CHARS * 4
+        if content_len <= 0 or content_len > max_body:
             self._send_json(400, {"error": "Invalid request body size"})
             return
 
@@ -433,6 +461,16 @@ class SandboxHandler(BaseHTTPRequestHandler):
         session_id = data.get("session_id")
         if path == "/reset":
             self._send_json(200, reset_session(session_id))
+            return
+        if path == "/upload":
+            self._send_json(
+                200,
+                upload_session_file(
+                    session_id=session_id,
+                    filename=str(data.get("filename") or "input_image.jpg"),
+                    data_b64=str(data.get("data_b64") or ""),
+                ),
+            )
             return
 
         timeout = data.get("timeout", DEFAULT_TIMEOUT)
