@@ -80,10 +80,12 @@ jobs:
           INSTAGRAM_COOKIES: ${{ secrets.INSTAGRAM_COOKIES || secrets.COOKIES || secrets.COOKIES_TXT }}
         run: |
           mkdir -p data
-          if [ -n "$INSTAGRAM_COOKIES" ]; then
+          if [ -n "$INSTAGRAM_COOKIES" ] && [ ! -s data/cookies.txt ]; then
             printf '%s\n' "$INSTAGRAM_COOKIES" > data/cookies.txt
             chmod 600 data/cookies.txt
-            echo "Successfully configured cookies.txt in data/"
+            echo "Seeded cookies.txt in data/ from secret"
+          else
+            echo "Preserving existing data/cookies.txt"
           fi
 
       - name: Build and start container

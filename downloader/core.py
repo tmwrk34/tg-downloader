@@ -158,6 +158,11 @@ class MediaDownloaderCore:
         if env_file and Path(env_file).is_file():
             return str(Path(env_file).resolve())
 
+        # Prefer persistent data/cookies.txt (updated live via /cookies) over static env secrets
+        for persistent in (Path("/app/data/cookies.txt"), Path("./data/cookies.txt")):
+            if persistent.is_file() and persistent.stat().st_size > 0:
+                return str(persistent.resolve())
+
         raw_cookies = os.getenv("INSTAGRAM_COOKIES") or os.getenv("COOKIES")
         if raw_cookies and raw_cookies.strip():
             stripped = raw_cookies.strip()
@@ -170,15 +175,9 @@ class MediaDownloaderCore:
             except Exception as e:
                 logger.warning("Could not write cookies to /tmp/cookies.txt: %s", e)
 
-        candidates = [
-            Path("/app/data/cookies.txt"),
-            Path("./data/cookies.txt"),
-            Path("./cookies.txt"),
-            Path("/tmp/cookies.txt"),
-        ]
-        for c in candidates:
-            if c.is_file():
-                return str(c.resolve())
+        for fallback in (Path("./cookies.txt"), Path("/tmp/cookies.txt")):
+            if fallback.is_file() and fallback.stat().st_size > 0:
+                return str(fallback.resolve())
 
         return None
 

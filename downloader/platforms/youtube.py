@@ -233,6 +233,9 @@ class YouTubeService(BasePlatformService):
                     "no_warnings": True,
                     "noplaylist": True,
                 }
+                cookie_file = self.core._get_cookie_file()
+                if cookie_file:
+                    ydl_opts["cookiefile"] = cookie_file
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(url, download=True) or {}
                     title = str(info.get("title") or "YouTube Video")
