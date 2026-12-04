@@ -1,0 +1,106 @@
+"""
+Async HTTP Client for the Isolated Python Execution Sandbox.
+
+Calls the `python-sandbox` Docker microservice over the internal `sandbox_net`
+network, decodes any generated images (PNG/JPG/WEBP), and returns structured
+stdout/stderr output for the AI agent.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+from typing import Any
+
+import aiohttp
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PYTHON_SANDBOX_URL = "http://python-sandbox:8090"
+DEFAULT_SANDBOX_HTTP_TIMEOUT = 22.0
+
+
+class PythonSandboxClient:
+    """Async client for executing Python code inside the isolated `python-sandbox` container."""
+
+    def __init__(
+        self,
+        sandbox_url: str | None = None,
+        http_timeout: float = DEFAULT_SANDBOX_HTTP_TIMEOUT,
+    ) -> None:
+        self.sandbox_url = (sandbox_url or DEFAULT_PYTHON_SANDBOX_URL).strip().rstrip("/")
+        self.http_timeout = http_timeout
+
+    async def execute_python(
+        self,
+        code: str,
+        timeout: int = 12,
+    ) -> tuple[dict[str, Any], list[tuple[bytes, str]]]:
+        """
+        Execute Python code in the sandbox.
+
+        Returns `(tool_output_dict, decoded_images)` where `decoded_images` is a list
+        of `(image_bytes, filename)` tuples ready to upload to Telegram.
+        """
+        cleaned = (code or "").strip()
+        if not cleaned:
+            return {"ok": False, "error": "Code cannot be empty."}, []
+
+        eff_timeout = max(1, min(int(timeout or 12), 15))
+        endpoint = f"{self.sandbox_url}/execute"
+        client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 8.0))
+
+        try:
+            async with aiohttp.ClientSession(timeout=client_timeout) as session:
+                async with session.post(
+                    endpoint,
+                    json={"code": cleaned, "timeout": eff_timeout},
+                    headers={"Content-Type": "application/json"},
+                ) as resp:
+                    if resp.status != 200:
+                        body = (await resp.text())[:300]
+                        return {
+                            "ok": False,
+                            "error": f"Python sandbox returned HTTP {resp.status}: {body}",
+                        }, []
+                    data = await resp.json(content_type=None)
+        except TimeoutError:
+            return {"ok": False, "error": "Python sandbox request timed out."}, []
+        except aiohttp.ClientError as exc:
+            logger.warning("Python sandbox unreachable (%s): %s", endpoint, exc)
+            return {
+                "ok": False,
+                "error": f"Python sandbox ({self.sandbox_url}) is unreachable: {exc}",
+            }, []
+        except Exception as exc:
+            logger.exception("Unexpected error calling python sandbox")
+            return {"ok": False, "error": f"Python sandbox error: {exc}"}, []
+
+        decoded_images: list[tuple[bytes, str]] = []
+        image_names: list[str] = []
+        for item in (data.get("images") or [])[:4]:
+            b64 = item.get("data_b64")
+            fname = str(item.get("filename") or "plot.png").strip()
+            if not b64:
+                continue
+            try:
+                raw = base64.b64decode(b64)
+                if raw:
+                    decoded_images.append((raw, fname))
+                    image_names.append(fname)
+            except Exception:
+                continue
+
+        tool_output: dict[str, Any] = {
+            "ok": bool(data.get("ok")),
+            "exit_code": data.get("exit_code"),
+            "stdout": str(data.get("stdout") or ""),
+            "stderr": str(data.get("stderr") or ""),
+            "timed_out": bool(data.get("timed_out")),
+        }
+        if image_names:
+            tool_output["generated_images"] = image_names
+            tool_output["note"] = (
+                "Generated image(s) have been automatically attached to be sent as Telegram photo(s)."
+            )
+        return tool_output, decoded_images

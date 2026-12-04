@@ -49,6 +49,7 @@ munito_service = MunitoAIService(
     base_url=config.munito_base_url,
     system_prompt=config.munito_system_prompt,
     searxng_url=config.searxng_url,
+    python_sandbox_url=config.python_sandbox_url,
     mem0_enabled=config.mem0_enabled,
     mem0_qdrant_path=config.mem0_qdrant_path,
 )

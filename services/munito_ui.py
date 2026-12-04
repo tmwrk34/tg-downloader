@@ -262,6 +262,31 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": (
+                "Execute a Python 3.13 script in an isolated offline sandbox (has numpy, pillow, matplotlib; no internet access). "
+                "Use for exact math, probability/poker/D&D simulations, data processing, code verification, or plotting charts. "
+                "Any .png/.jpg file saved in the current working directory (e.g. `plt.savefig('chart.png')`) is automatically sent to the Telegram chat as a photo."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "Python 3.13 code to execute. Print final results to stdout.",
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Execution timeout in seconds (1-15, default 12).",
+                    },
+                },
+                "required": ["code"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"

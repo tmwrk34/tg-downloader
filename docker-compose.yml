@@ -15,13 +15,42 @@ services:
     depends_on:
       - telegram-bot-api
       - searxng
+      - python-sandbox
     environment:
       - SEARXNG_URL=${SEARXNG_URL:-http://searxng:8080}
+      - PYTHON_SANDBOX_URL=${PYTHON_SANDBOX_URL:-http://python-sandbox:8090}
+    networks:
+      - default
+      - sandbox_net
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
+
+  python-sandbox:
+    build:
+      context: ./sandbox
+      dockerfile: Dockerfile
+    container_name: python-sandbox
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.75
+    pids_limit: 32
+    networks:
+      - sandbox_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   searxng:
     image: searxng/searxng:latest
@@ -65,4 +94,8 @@ services:
 volumes:
   bot_downloads:
   bot_api_data:
+
+networks:
+  sandbox_net:
+    internal: true
 

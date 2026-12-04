@@ -98,7 +98,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     user_id = message.from_user.id if message.from_user else None
     user_name = message.from_user.first_name if message.from_user else None
 
-    attached_images: list[dict[str, str]] = []
+    attached_images: list[dict[str, object]] = []
     try:
         async with keep_typing(active_bot, chat_id, action="typing"):
             reply_text = await bot.munito_service.generate_reply(
@@ -139,11 +139,17 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     if attached_images:
         downloaded: list[tuple[bytes, str, str]] = []
         for item in attached_images[:4]:
-            url = item.get("url") or ""
-            caption = item.get("caption") or ""
-            dl = await bot.munito_service.web_tools.download_image(url)
-            if dl:
-                downloaded.append((dl[0], dl[1], caption))
+            caption = str(item.get("caption") or "")
+            raw_bytes = item.get("bytes")
+            if isinstance(raw_bytes, bytes) and raw_bytes:
+                fname = str(item.get("filename") or "image.png")
+                downloaded.append((raw_bytes, fname, caption))
+                continue
+            url = str(item.get("url") or "")
+            if url:
+                dl = await bot.munito_service.web_tools.download_image(url)
+                if dl:
+                    downloaded.append((dl[0], dl[1], caption))
 
         if len(downloaded) == 1:
             img_bytes, fname, caption = downloaded[0]

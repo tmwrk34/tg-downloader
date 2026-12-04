@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import base64
+import json
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from sandbox.server import execute_code
+from services.munito import AI_TOOLS, MunitoAIService
+from services.sandbox_client import PythonSandboxClient
+
+
+def test_ai_tools_includes_run_python():
+    names = {t["function"]["name"] for t in AI_TOOLS}
+    assert "run_python" in names
+
+
+def test_sandbox_execute_code_math_and_stdout():
+    res = execute_code("print(2 ** 10 + 24)", timeout=5)
+    assert res["ok"] is True
+    assert res["exit_code"] == 0
+    assert res["stdout"] == "1048"
+    assert res["timed_out"] is False
+
+
+def test_sandbox_execute_code_does_not_leak_host_secrets(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "SUPER_SECRET_BOT_TOKEN")
+    monkeypatch.setenv("MUNITO_API_KEY", "SUPER_SECRET_API_KEY")
+    res = execute_code(
+        "import os; print(os.getenv('BOT_TOKEN', 'NONE'), os.getenv('MUNITO_API_KEY', 'NONE'))",
+        timeout=5,
+    )
+    assert res["ok"] is True
+    assert res["stdout"] == "NONE NONE"
+
+
+def test_sandbox_execute_code_timeout():
+    res = execute_code("import time; time.sleep(5)", timeout=1)
+    assert res["ok"] is False
+    assert res["timed_out"] is True
+    assert "timed out" in res["stderr"].lower()
+
+
+def test_sandbox_execute_code_captures_generated_png():
+    code = (
+        "from PIL import Image\n"
+        "img = Image.new('RGB', (32, 32), color=(255, 0, 0))\n"
+        "img.save('red_square.png')\n"
+        "print('saved')\n"
+    )
+    res = execute_code(code, timeout=8)
+    assert res["ok"] is True
+    assert res["stdout"] == "saved"
+    assert len(res["images"]) == 1
+    assert res["images"][0]["filename"] == "red_square.png"
+    raw = base64.b64decode(res["images"][0]["data_b64"])
+    assert raw.startswith(b"\x89PNG")
+
+
+@pytest.mark.asyncio
+async def test_sandbox_client_decodes_images():
+    client = PythonSandboxClient(sandbox_url="http://python-sandbox:8090")
+    fake_png = b"\x89PNG\r\n\x1a\nfake"
+    payload = {
+        "ok": True,
+        "exit_code": 0,
+        "stdout": "42",
+        "stderr": "",
+        "timed_out": False,
+        "images": [{"filename": "chart.png", "data_b64": base64.b64encode(fake_png).decode()}],
+    }
+
+    class _MockResp:
+        status = 200
+
+        async def json(self, content_type=None):
+            return payload
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _MockSession:
+        def post(self, *args, **kwargs):
+            return _MockResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    with patch("services.sandbox_client.aiohttp.ClientSession", return_value=_MockSession()):
+        out, imgs = await client.execute_python("print(42)")
+
+    assert out["ok"] is True
+    assert out["stdout"] == "42"
+    assert out["generated_images"] == ["chart.png"]
+    assert imgs == [(fake_png, "chart.png")]
+
+
+@pytest.mark.asyncio
+async def test_munito_executes_run_python_and_attaches_images():
+    svc = MunitoAIService(api_key="test-key", db_path=":memory:")
+    messages: list[dict] = []
+    attached: list[dict] = []
+    fake_png = b"\x89PNG\r\n\x1a\nplot"
+
+    with patch.object(
+        svc.sandbox_client,
+        "execute_python",
+        new=AsyncMock(
+            return_value=(
+                {"ok": True, "exit_code": 0, "stdout": "done", "generated_images": ["plot.png"]},
+                [(fake_png, "plot.png")],
+            )
+        ),
+    ):
+        await svc._execute_tool_calls(
+            [
+                {
+                    "id": "call_py",
+                    "function": {
+                        "name": "run_python",
+                        "arguments": json.dumps({"code": "print('done')"}),
+                    },
+                }
+            ],
+            messages,
+            chat_id=-1001,
+            attached_images=attached,
+        )
+
+    assert len(messages) == 1
+    assert messages[0]["name"] == "run_python"
+    assert "done" in messages[0]["content"]
+    assert attached == [{"bytes": fake_png, "filename": "plot.png", "caption": ""}]
+    svc.close()

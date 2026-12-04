@@ -20,6 +20,7 @@ class AppConfig:
     munito_base_url: str = "https://api.munito.ai/inference/v1"
     munito_system_prompt: str | None = None
     searxng_url: str = "http://searxng:8080"
+    python_sandbox_url: str = "http://python-sandbox:8090"
     mem0_enabled: bool = True
     mem0_qdrant_path: str = "./data/qdrant"
     webapp_port: int = 8080
@@ -123,6 +124,10 @@ def load_config() -> AppConfig:
         else None
     )
     searxng_url = os.getenv("SEARXNG_URL", "http://searxng:8080").strip() or "http://searxng:8080"
+    python_sandbox_url = (
+        os.getenv("PYTHON_SANDBOX_URL", "http://python-sandbox:8090").strip()
+        or "http://python-sandbox:8090"
+    )
     mem0_enabled_raw = os.getenv("MEM0_ENABLED", "true").strip().lower()
     mem0_enabled = mem0_enabled_raw not in {"0", "false", "no", "off"}
     mem0_qdrant_path = os.getenv("MEM0_QDRANT_PATH", "./data/qdrant").strip() or "./data/qdrant"
@@ -146,6 +151,7 @@ def load_config() -> AppConfig:
         munito_base_url=munito_base_url,
         munito_system_prompt=munito_system_prompt,
         searxng_url=searxng_url,
+        python_sandbox_url=python_sandbox_url,
         mem0_enabled=mem0_enabled,
         mem0_qdrant_path=mem0_qdrant_path,
         webapp_port=webapp_port,

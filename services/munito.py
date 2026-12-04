@@ -56,6 +56,7 @@ from services.prompt import (
     reset_system_prompt,
     save_system_prompt,
 )
+from services.sandbox_client import DEFAULT_PYTHON_SANDBOX_URL, PythonSandboxClient
 from services.style_profiler import ChatStyleProfile, StyleProfilerService
 from services.web_tools import DEFAULT_SEARXNG_URL, WebToolsService
 
@@ -79,6 +80,7 @@ class MunitoAIService(SQLiteWALService):
         timeout_seconds: float = 180.0,
         db_path: str | Path | None = None,
         searxng_url: str | None = None,
+        python_sandbox_url: str | None = None,
         mem0_enabled: bool | None = None,
         mem0_qdrant_path: str | Path = "./data/qdrant",
         mem0_dir: str | Path = "./data/mem0",
@@ -101,6 +103,9 @@ class MunitoAIService(SQLiteWALService):
             db_path=resolved,
         )
         self.web_tools = WebToolsService(searxng_url=searxng_url or DEFAULT_SEARXNG_URL)
+        self.sandbox_client = PythonSandboxClient(
+            sandbox_url=python_sandbox_url or DEFAULT_PYTHON_SANDBOX_URL
+        )
         self.style_profiler = StyleProfilerService(
             conn=self._conn,
             lock=self._lock,
@@ -737,7 +742,7 @@ class MunitoAIService(SQLiteWALService):
         chat_id: int | None = None,
         user_id: int | None = None,
         user_name: str | None = None,
-        attached_images: list[dict[str, str]] | None = None,
+        attached_images: list[dict[str, Any]] | None = None,
     ) -> None:
         """Evaluate requested tool calls (dice, memory, web search, URL fetch) and append outputs to `messages`."""
         target_chat_id = chat_id if chat_id is not None else 0
@@ -970,6 +975,25 @@ class MunitoAIService(SQLiteWALService):
                     if attached_images is not None:
                         attached_images.append({"url": img_url, "caption": caption})
                     tool_output = {"status": "attached", "url": img_url}
+
+            elif func_name == "run_python":
+                code = str(args.get("code") or "")
+                raw_timeout = args.get("timeout", 12)
+                try:
+                    t_sec = int(raw_timeout)
+                except (TypeError, ValueError):
+                    t_sec = 12
+                tool_output, gen_images = await self.sandbox_client.execute_python(
+                    code=code,
+                    timeout=t_sec,
+                )
+                if attached_images is not None and gen_images:
+                    for img_bytes, fname in gen_images:
+                        if len(attached_images) >= 4:
+                            break
+                        attached_images.append(
+                            {"bytes": img_bytes, "filename": fname, "caption": ""}
+                        )
             else:
                 continue
 
@@ -992,7 +1016,7 @@ class MunitoAIService(SQLiteWALService):
         chat_id: int | None = None,
         user_id: int | None = None,
         user_name: str | None = None,
-        attached_images: list[dict[str, str]] | None = None,
+        attached_images: list[dict[str, Any]] | None = None,
     ) -> str:
         """
         Generate completion from Munito AI with optional referenced text or image context.
