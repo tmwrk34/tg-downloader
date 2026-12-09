@@ -334,3 +334,50 @@ async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
         assert media.artist == "Hans"
         assert media.filesize == 8
         media.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_vimeo_retries_via_player_embed_on_login_error(tmp_path: Path):
+    from downloader.platforms.generic import VimeoService
+
+    core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
+    svc = VimeoService(core)
+
+    calls: list[tuple[str, dict | None]] = []
+
+    async def _fake_download(url: str, custom_opts=None):
+        calls.append((url, custom_opts))
+        if "player.vimeo.com" not in url:
+            raise RuntimeError("The web client only works when logged-in.")
+        p = tmp_path / "vimeo.mp4"
+        p.write_bytes(b"mp4")
+        from downloader.models import DownloadedMedia
+
+        return DownloadedMedia(filepath=p, title="Vimeo", filesize=3)
+
+    with patch.object(core, "download", side_effect=_fake_download):
+        media = await svc.download("https://vimeo.com/76979871")
+        assert media.title == "Vimeo"
+        assert len(calls) == 2
+        assert calls[1][0] == "https://player.vimeo.com/video/76979871"
+        assert calls[1][1]["http_headers"]["Referer"] == "https://vimeo.com/"
+
+
+@pytest.mark.asyncio
+async def test_download_telegram_file_to_path_copies_local_bot_api_file(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from utils.telegram_media import download_telegram_file_to_path
+
+    local_src = tmp_path / "file_65.mp4"
+    local_src.write_bytes(b"fake_video_bytes")
+    dest = tmp_path / "copied.mp4"
+
+    fake_bot = SimpleNamespace(
+        get_file=AsyncMock(return_value=SimpleNamespace(file_path=str(local_src))),
+        download=AsyncMock(side_effect=AssertionError("Should not HTTP-download local file")),
+        token="123:ABC",
+    )
+    ok = await download_telegram_file_to_path(fake_bot, "file_id_123", dest)
+    assert ok is True
+    assert dest.read_bytes() == b"fake_video_bytes"

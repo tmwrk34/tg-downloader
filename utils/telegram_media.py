@@ -94,6 +94,66 @@ async def download_telegram_photo(active_bot: Bot, photo: PhotoSize) -> bytes | 
     return await download_telegram_file_id(active_bot, photo.file_id)
 
 
+async def download_telegram_file_to_path(
+    active_bot: Bot,
+    file_id: str,
+    dest: Path,
+) -> bool:
+    """
+    Download a Telegram file by `file_id` directly to `dest`.
+    Supports local Telegram Bot API shared volume (`/var/lib/telegram-bot-api/...`) via
+    zero-RAM `shutil.copy2`, falling back to `bot.download()` and relative-path HTTP fetch.
+    """
+    file_info = await active_bot.get_file(file_id)
+    if not file_info.file_path:
+        return False
+
+    # 1. Direct local filesystem copy (local telegram-bot-api shared volume)
+    try:
+        local_candidate = Path(file_info.file_path)
+        if local_candidate.is_file():
+            await asyncio.to_thread(shutil.copy2, local_candidate, dest)
+            return dest.is_file() and dest.stat().st_size > 0
+    except (PermissionError, OSError) as exc:
+        logger.debug("Direct local file copy failed for %s: %s", file_info.file_path, exc)
+
+    # 2. Standard aiogram download (works with cloud Telegram Bot API)
+    try:
+        await active_bot.download(file_info, destination=dest)
+        if dest.is_file() and dest.stat().st_size > 0:
+            return True
+    except Exception as dl_err:
+        logger.debug("Standard bot.download to path failed: %s", dl_err)
+
+    # 3. Local Bot API HTTP fallback using relative path
+    bot_mod = sys.modules.get("bot")
+    cfg = getattr(bot_mod, "config", None)
+    local_url = getattr(cfg, "local_bot_api_url", None) if cfg else None
+    if local_url:
+        rel_path = file_info.file_path.lstrip("/")
+        for marker in (
+            "photos/",
+            "documents/",
+            "video/",
+            "videos/",
+            "animations/",
+            "voice/",
+            "video_notes/",
+        ):
+            if marker in rel_path:
+                rel_path = rel_path[rel_path.index(marker) :]
+                break
+        download_url = f"{local_url.rstrip('/')}/file/bot{active_bot.token}/{rel_path}"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(download_url) as resp:
+                if resp.status == 200:
+                    data = await resp.read()
+                    if data:
+                        await asyncio.to_thread(dest.write_bytes, data)
+                        return True
+    return False
+
+
 def _stitch_frames_grid(frames: list[Image.Image], tile_width: int = 440) -> bytes | None:
     """Stitch 1-6 PIL frames into a clean chronological JPEG storyboard grid."""
     if not frames:

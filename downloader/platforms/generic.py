@@ -17,6 +17,7 @@ import html
 import logging
 import re
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,22 @@ _IMGUR_DIRECT_IMAGE_RE = re.compile(
     r"https?://i\.imgur\.com/([a-zA-Z0-9]+)\.(jpg|jpeg|png|webp|gif)(?:\?.*)?$",
     re.IGNORECASE,
 )
+_REDDIT_POST_ID_RE = re.compile(r"/comments/([a-zA-Z0-9]+)", re.IGNORECASE)
+_VIMEO_ID_RE = re.compile(r"vimeo\.com/(?:video/)?(\d+)(?:/([a-zA-Z0-9]+))?", re.IGNORECASE)
+
+
+def _curl_fetch_sync(url: str, *, accept: str = "*/*", timeout: int = 20) -> tuple[int, bytes, str]:
+    """Fetch URL with Chrome TLS fingerprint via curl_cffi to bypass bot/datacenter 403s."""
+    from curl_cffi import requests as cffi_requests
+
+    resp = cffi_requests.get(
+        url,
+        impersonate="chrome",
+        headers={"Accept": accept, "Accept-Language": "en-US,en;q=0.9"},
+        timeout=timeout,
+        allow_redirects=True,
+    )
+    return int(resp.status_code), bytes(resp.content), str(resp.url)
 
 
 def _guess_extension(url: str, default: str = ".jpg") -> str:
@@ -402,6 +419,183 @@ class RedditService(BasePlatformService):
                 return gallery
             raise yt_exc
 
+    async def _fetch_reddit_json_payload(
+        self,
+        session: aiohttp.ClientSession,
+        resolved_url: str,
+    ) -> Any:
+        base = resolved_url.split("?", 1)[0].rstrip("/")
+        json_candidates = [base if base.endswith(".json") else f"{base}.json"]
+        if "www.reddit.com" in json_candidates[0]:
+            json_candidates.insert(
+                0, json_candidates[0].replace("www.reddit.com", "old.reddit.com", 1)
+            )
+        post_id_m = _REDDIT_POST_ID_RE.search(base)
+        if post_id_m:
+            json_candidates.append(f"https://api.reddit.com/api/info/?id=t3_{post_id_m.group(1)}")
+
+        # 1. Try aiohttp first
+        for json_url in json_candidates:
+            try:
+                async with session.get(json_url) as resp:
+                    if resp.status == 200:
+                        return await resp.json(content_type=None)
+            except Exception:
+                continue
+
+        # 2. Retry with curl_cffi Chrome TLS impersonation (bypasses datacenter 403)
+        import json as _json
+
+        for json_url in json_candidates:
+            try:
+                status, raw, _ = await asyncio.to_thread(
+                    _curl_fetch_sync, json_url, accept="application/json"
+                )
+                if status == 200 and raw:
+                    return _json.loads(raw.decode("utf-8", errors="replace"))
+            except Exception:
+                continue
+        return None
+
+    async def _download_via_rxddit(
+        self,
+        session: aiohttp.ClientSession,
+        resolved_url: str,
+        *,
+        original_url: str,
+    ) -> DownloadedMedia | None:
+        """Fallback to rxddit.com proxy when Reddit blocks direct API access on server IPs."""
+        rx_url = re.sub(
+            r"https?://(?:(?:www|old|new|m)\.)?reddit\.com",
+            "https://www.rxddit.com",
+            resolved_url,
+            flags=re.I,
+        )
+        if rx_url == resolved_url:
+            return None
+        temp_dir: Path | None = None
+        try:
+            body: str | None = None
+            async with session.get(
+                rx_url,
+                headers={"User-Agent": "TelegramBot (like TwitterBot)"},
+                allow_redirects=True,
+            ) as resp:
+                if resp.status == 200:
+                    body = await resp.text(errors="replace")
+            if not body:
+                return None
+
+            title_m = re.search(
+                r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+                body,
+                re.I,
+            )
+            title = html.unescape(title_m.group(1))[:200] if title_m else "Reddit Post"
+
+            og_video = re.search(
+                r'<meta[^>]+property=["\']og:video(?::url|:secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+                body,
+                re.I,
+            )
+            og_image = re.search(
+                r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+                body,
+                re.I,
+            )
+            target = (
+                html.unescape(og_video.group(1))
+                if og_video
+                else (html.unescape(og_image.group(1)) if og_image else None)
+            )
+            if not target:
+                return None
+
+            kind = "video" if og_video else "photo"
+            ext = ".mp4" if kind == "video" else _guess_extension(target, ".jpg")
+            temp_dir = Path(self.core.download_dir) / f"job_{uuid.uuid4().hex}"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            out_path = temp_dir / f"reddit_rx{ext}"
+
+            async with session.get(target, allow_redirects=True) as m_resp:
+                if m_resp.status != 200:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                    return None
+                data = await m_resp.read()
+                if not data:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                    return None
+                await asyncio.to_thread(out_path.write_bytes, data)
+
+            return _build_downloaded_media(
+                items=[(kind, out_path)],
+                temp_dir=temp_dir,
+                title=title,
+                source_url=original_url,
+            )
+        except Exception as exc:
+            if temp_dir and temp_dir.exists():
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            logger.debug("rxddit fallback failed for %s: %s", resolved_url, exc)
+            return None
+
+    async def _mux_reddit_video_audio(
+        self,
+        session: aiohttp.ClientSession,
+        video_url: str,
+        video_path: Path,
+        temp_dir: Path,
+    ) -> Path:
+        """Attempt to fetch companion `DASH_AUDIO` track for `v.redd.it` and mux with ffmpeg."""
+        if "v.redd.it/" not in video_url or not shutil.which("ffmpeg"):
+            return video_path
+        base = video_url.rsplit("/", 1)[0]
+        audio_path = temp_dir / "reddit_audio.mp4"
+        found_audio = False
+        for audio_name in ("DASH_AUDIO_128.mp4", "DASH_AUDIO_64.mp4", "DASH_audio.mp4", "audio"):
+            try:
+                async with session.get(f"{base}/{audio_name}") as a_resp:
+                    if a_resp.status == 200:
+                        a_bytes = await a_resp.read()
+                        if a_bytes:
+                            await asyncio.to_thread(audio_path.write_bytes, a_bytes)
+                            found_audio = True
+                            break
+            except Exception:
+                continue
+        if not found_audio:
+            return video_path
+
+        muxed = temp_dir / "reddit_muxed.mp4"
+        res = await asyncio.to_thread(
+            subprocess.run,
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video_path),
+                "-i",
+                str(audio_path),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(muxed),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        if res.returncode == 0 and muxed.is_file() and muxed.stat().st_size > 0:
+            video_path.unlink(missing_ok=True)
+            audio_path.unlink(missing_ok=True)
+            return muxed
+        audio_path.unlink(missing_ok=True)
+        return video_path
+
     async def _download_reddit_json(
         self,
         resolved_url: str,
@@ -413,26 +607,23 @@ class RedditService(BasePlatformService):
         temp_dir: Path | None = None
         try:
             async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
-                base = resolved_url.split("?", 1)[0].rstrip("/")
-                json_candidates = [base if base.endswith(".json") else f"{base}.json"]
-                if "www.reddit.com" in json_candidates[0]:
-                    json_candidates.append(
-                        json_candidates[0].replace("www.reddit.com", "old.reddit.com", 1)
+                payload = await self._fetch_reddit_json_payload(session, resolved_url)
+
+                post: dict[str, Any] | None = None
+                if isinstance(payload, list) and payload:
+                    children = payload[0].get("data", {}).get("children", [])
+                    if children:
+                        post = children[0].get("data", {})
+                elif isinstance(payload, dict):
+                    children = payload.get("data", {}).get("children", [])
+                    if children:
+                        post = children[0].get("data", {})
+
+                if not post:
+                    return await self._download_via_rxddit(
+                        session, resolved_url, original_url=original_url
                     )
 
-                payload: Any = None
-                for json_url in json_candidates:
-                    async with session.get(json_url) as resp:
-                        if resp.status == 200:
-                            payload = await resp.json(content_type=None)
-                            break
-
-                if not isinstance(payload, list) or not payload:
-                    return None
-                children = payload[0].get("data", {}).get("children", [])
-                if not children:
-                    return None
-                post = children[0].get("data", {})
                 title = str(post.get("title") or "Reddit Post")
                 author = str(post.get("author") or "")
 
@@ -474,7 +665,9 @@ class RedditService(BasePlatformService):
                         media_items.append(("video", html.unescape(str(fallback_v))))
 
                 if not media_items:
-                    return None
+                    return await self._download_via_rxddit(
+                        session, resolved_url, original_url=original_url
+                    )
 
                 temp_dir = Path(self.core.download_dir) / f"job_{uuid.uuid4().hex}"
                 temp_dir.mkdir(parents=True, exist_ok=True)
@@ -488,6 +681,10 @@ class RedditService(BasePlatformService):
                             data = await m_resp.read()
                             if data:
                                 await asyncio.to_thread(out_path.write_bytes, data)
+                                if kind == "video" and "v.redd.it/" in m_url:
+                                    out_path = await self._mux_reddit_video_audio(
+                                        session, m_url, out_path, temp_dir
+                                    )
                                 saved_items.append((kind, out_path))
 
                 if not saved_items:
@@ -561,11 +758,27 @@ class BlueskyService(BasePlatformService):
                     data = await resp.json(content_type=None)
 
                 post = (data.get("thread") or {}).get("post") or {}
+                if not post:
+                    return None
                 embed = post.get("embed") or {}
                 images = embed.get("images") or (embed.get("media") or {}).get("images") or []
-                image_urls = [img["fullsize"] for img in images if isinstance(img, dict) and img.get("fullsize")]
+                if not images:
+                    rec_embeds = (embed.get("record") or {}).get("embeds") or []
+                    for re_item in rec_embeds:
+                        if isinstance(re_item, dict) and re_item.get("images"):
+                            images = re_item["images"]
+                            break
+                image_urls = [
+                    img["fullsize"]
+                    for img in images
+                    if isinstance(img, dict) and img.get("fullsize")
+                ]
                 if not image_urls:
-                    return None
+                    ext_uri = str((embed.get("external") or {}).get("uri") or "")
+                    if ext_uri.split("?", 1)[0].lower().endswith((".gif", ".jpg", ".jpeg", ".png", ".webp")):
+                        image_urls.append(ext_uri)
+                if not image_urls:
+                    raise ValueError("У цьому Bluesky-пості немає відео чи зображень.")
 
                 author = (post.get("author") or {}).get("displayName") or actor
                 text = ((post.get("record") or {}).get("text") or "").strip()
@@ -596,6 +809,8 @@ class BlueskyService(BasePlatformService):
                     artist=author,
                     source_url=url,
                 )
+        except ValueError:
+            raise
         except Exception as exc:
             if temp_dir and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
@@ -850,3 +1065,49 @@ class FacebookService(BasePlatformService):
             ("fb.watch", "facebook.com/share/"),
         )
         return await super().download(resolved, extra_opts=extra_opts)
+
+
+class VimeoService(BasePlatformService):
+    """
+    Platform adapter for Vimeo:
+    - Tries yt-dlp on the canonical URL first.
+    - Falls back to `https://player.vimeo.com/video/<id>` with `Referer: https://vimeo.com/`
+      when Vimeo's web client demands authentication on unauthenticated server IPs.
+    """
+
+    @property
+    def platform_name(self) -> str:
+        return Platform.VIMEO.value
+
+    def is_supported(self, url: str) -> bool:
+        pattern = MEDIA_PATTERNS.get(Platform.VIMEO)
+        return bool(pattern and pattern.search(url))
+
+    def get_ytdl_options(self) -> dict[str, Any]:
+        return {
+            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "noplaylist": True,
+        }
+
+    async def download(
+        self,
+        url: str,
+        extra_opts: dict[str, Any] | None = None,
+    ) -> DownloadedMedia:
+        try:
+            return await super().download(url, extra_opts=extra_opts)
+        except Exception as yt_exc:
+            match = _VIMEO_ID_RE.search(url)
+            if not match or "player.vimeo.com" in url.lower():
+                raise
+            vid_id, unlisted_hash = match.group(1), match.group(2)
+            player_url = f"https://player.vimeo.com/video/{vid_id}"
+            if unlisted_hash:
+                player_url = f"{player_url}?h={unlisted_hash}"
+            logger.info("Vimeo web client failed (%s), retrying via embed player %s", yt_exc, player_url)
+            merged_opts = dict(extra_opts or {})
+            headers = dict(merged_opts.get("http_headers") or {})
+            headers.setdefault("Referer", "https://vimeo.com/")
+            merged_opts["http_headers"] = headers
+            return await super().download(player_url, extra_opts=merged_opts)

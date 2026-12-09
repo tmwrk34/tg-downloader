@@ -11,6 +11,7 @@ from downloader.platforms.generic import (
     RedditService,
     ThreadsService,
     TwitterService,
+    VimeoService,
 )
 from downloader.platforms.instagram import InstagramService
 from downloader.platforms.pinterest import PinterestService
@@ -63,11 +64,11 @@ class PlatformServiceRegistry:
         self.register(BlueskyService(self.core))
         self.register(ImgurService(self.core))
         self.register(FacebookService(self.core))
+        self.register(VimeoService(self.core))
         for video_platform in (
             Platform.TWITCH,
             Platform.STREAMABLE,
             Platform.COUB,
-            Platform.VIMEO,
         ):
             self.register(GenericVideoPlatformService(self.core, video_platform))
         for audio_platform in (Platform.SOUNDCLOUD, Platform.BANDCAMP):

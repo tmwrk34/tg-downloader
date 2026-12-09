@@ -35,6 +35,7 @@ from services.subscriptions import resolve_subscription_target
 from services.worker import chat_action_heartbeat
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply, safe_reply_audio, safe_reply_video
+from utils.telegram_media import download_telegram_file_to_path
 
 logger = logging.getLogger(__name__)
 
@@ -483,7 +484,9 @@ async def media_action_callback_handler(callback: CallbackQuery) -> None:
             with tempfile.TemporaryDirectory(prefix="mact_") as tmp:
                 tmp_dir = Path(tmp)
                 src = tmp_dir / "input.mp4"
-                await callback.bot.download(file_id, destination=src)
+                ok = await download_telegram_file_to_path(callback.bot, file_id, src)
+                if not ok:
+                    raise RuntimeError("Не вдалося завантажити відеофайл із Telegram.")
 
                 if op == "audio":
                     dst = tmp_dir / "audio.mp3"
@@ -700,7 +703,9 @@ async def cookies_command_handler(message: Message, command: CommandObject) -> N
     try:
         with tempfile.TemporaryDirectory(prefix="cookies_up_") as tmp:
             tmp_file = Path(tmp) / "upload.txt"
-            await message.bot.download(doc.file_id, destination=tmp_file)
+            ok = await download_telegram_file_to_path(message.bot, doc.file_id, tmp_file)
+            if not ok:
+                raise RuntimeError("Не вдалося завантажити файл cookies із Telegram.")
             raw_text = tmp_file.read_text(encoding="utf-8", errors="replace")
 
         stats = await asyncio.to_thread(save_cookies_text, raw_text, mode=mode)
