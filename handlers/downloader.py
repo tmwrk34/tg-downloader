@@ -33,6 +33,7 @@ from services.worker import chat_action_heartbeat, set_message_reaction
 from utils.proxy import bot_proxy as bot
 from utils.responses import (
     safe_reply,
+    safe_reply_animation,
     safe_reply_audio,
     safe_reply_media_group,
     safe_reply_photo,
@@ -350,6 +351,8 @@ async def send_downloaded_media(
                     "duration": duration_sec,
                 },
             )
+    elif ext == ".gif":
+        await safe_reply_animation(message, animation=file_input, caption=caption)
     elif ext in {".jpg", ".jpeg", ".png", ".webp"}:
         sent_photo = await safe_reply_photo(message, photo=file_input, caption=caption)
         photos = getattr(sent_photo, "photo", None)

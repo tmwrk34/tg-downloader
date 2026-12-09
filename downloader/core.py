@@ -365,6 +365,7 @@ class MediaDownloaderCore:
                         temp_dir=temp_dir,
                         is_gallery=True,
                         gallery_items=gallery_items,
+                        source_url=url,
                     )
 
             # Case 2: Single photo post without video or audio formats (not applicable to YouTube)
@@ -405,6 +406,7 @@ class MediaDownloaderCore:
                     else None,
                     filesize=photo_path.stat().st_size,
                     temp_dir=temp_dir,
+                    source_url=url,
                 )
 
             # Case 3: Standard single video or audio stream
@@ -497,6 +499,7 @@ class MediaDownloaderCore:
                 height=int(round(info["height"])) if info.get("height") is not None else None,
                 filesize=filesize,
                 temp_dir=temp_dir,
+                source_url=url,
             )
 
     async def download(

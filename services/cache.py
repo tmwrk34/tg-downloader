@@ -56,7 +56,7 @@ _PIN_SHORTLINK_NORM_RE = re.compile(
     re.IGNORECASE,
 )
 _TW_NORM_RE = re.compile(
-    r"(?:twitter|x)\.com/[^/]+/status/(\d+)",
+    r"(?:(?:fx|vx)?twitter|x|fixupx)\.com/[^/]+/status/(\d+)",
     re.IGNORECASE,
 )
 

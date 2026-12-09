@@ -206,7 +206,7 @@ async def yt_clip_command_handler(message: Message, command: CommandObject) -> N
             chat_action_heartbeat(message, ChatAction.UPLOAD_VIDEO),
         ):
             downloaded = await asyncio.wait_for(
-                yt.download(url, extra_options=opts),
+                yt.download(url, extra_opts=opts),
                 timeout=300,
             )
             async with downloaded:

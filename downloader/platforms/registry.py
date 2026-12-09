@@ -4,8 +4,13 @@ from downloader.core import MediaDownloaderCore
 from downloader.platforms.base import BasePlatformService
 from downloader.platforms.generic import (
     AudioPlatformService,
+    BlueskyService,
+    FacebookService,
     GenericVideoPlatformService,
+    ImgurService,
     RedditService,
+    ThreadsService,
+    TwitterService,
 )
 from downloader.platforms.instagram import InstagramService
 from downloader.platforms.pinterest import PinterestService
@@ -53,16 +58,16 @@ class PlatformServiceRegistry:
         self.register(YouTubeService(self.core))
         self.register(PinterestService(self.core))
         self.register(RedditService(self.core))
+        self.register(TwitterService(self.core))
+        self.register(ThreadsService(self.core))
+        self.register(BlueskyService(self.core))
+        self.register(ImgurService(self.core))
+        self.register(FacebookService(self.core))
         for video_platform in (
-            Platform.TWITTER,
-            Platform.THREADS,
-            Platform.BLUESKY,
             Platform.TWITCH,
             Platform.STREAMABLE,
-            Platform.IMGUR,
             Platform.COUB,
             Platform.VIMEO,
-            Platform.FACEBOOK,
         ):
             self.register(GenericVideoPlatformService(self.core, video_platform))
         for audio_platform in (Platform.SOUNDCLOUD, Platform.BANDCAMP):

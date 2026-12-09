@@ -46,6 +46,7 @@ class DownloadedMedia:
     is_gallery: bool = False
     gallery_items: list[tuple[str, Path]] = field(default_factory=list)
     extra_audio_path: Path | None = None
+    source_url: str | None = None
 
     def cleanup(self) -> None:
         """Deterministically remove temporary media files and directories from disk."""

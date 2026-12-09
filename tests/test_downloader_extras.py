@@ -149,3 +149,188 @@ async def test_inline_cached_url_delivery():
         assert len(results) == 1
         assert isinstance(results[0], InlineQueryResultCachedVideo)
         assert results[0].video_file_id == "BAACAgIAAxkBAA_CACHED_VID"
+
+
+@pytest.mark.asyncio
+async def test_reddit_download_accepts_extra_opts_and_returns_valid_gallery(tmp_path: Path):
+    from downloader.platforms.generic import RedditService
+
+    core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
+    svc = RedditService(core)
+
+    # 1. Verify yt-dlp path passes extra_opts (not extra_options)
+    fake_media_path = tmp_path / "vid.mp4"
+    fake_media_path.write_bytes(b"video")
+    with (
+        patch.object(
+            svc,
+            "_resolve_reddit_url",
+            new=AsyncMock(return_value="https://www.reddit.com/r/ukraine/comments/abc/test"),
+        ),
+        patch.object(core, "download", new=AsyncMock()) as mock_core_dl,
+    ):
+        await svc.download(
+            "https://www.reddit.com/r/reddit_ukr/s/4TGTpYR7ps",
+            extra_opts={"quiet": True},
+        )
+        mock_core_dl.assert_awaited_once()
+        assert "https://www.reddit.com/r/ukraine/comments/abc/test" == mock_core_dl.call_args.args[0]
+
+    # 2. Verify JSON gallery fallback produces a valid DownloadedMedia that cleans up properly
+    class _FakeResp:
+        def __init__(self, status: int, json_data=None, raw_bytes: bytes = b""):
+            self.status = status
+            self._json = json_data
+            self._bytes = raw_bytes
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def json(self, content_type=None):
+            return self._json
+
+        async def read(self):
+            return self._bytes
+
+    class _FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def get(self, url: str, **kwargs):
+            if url.endswith(".json"):
+                return _FakeResp(
+                    200,
+                    json_data=[
+                        {
+                            "data": {
+                                "children": [
+                                    {
+                                        "data": {
+                                            "title": "Cool Gallery",
+                                            "author": "tester",
+                                            "gallery_data": {
+                                                "items": [{"media_id": "m1"}, {"media_id": "m2"}]
+                                            },
+                                            "media_metadata": {
+                                                "m1": {"s": {"u": "https://i.redd.it/a.jpg"}},
+                                                "m2": {"s": {"u": "https://i.redd.it/b.png"}},
+                                            },
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                )
+            return _FakeResp(200, raw_bytes=b"imgbytes")
+
+    with (
+        patch.object(
+            svc,
+            "_resolve_reddit_url",
+            new=AsyncMock(return_value="https://www.reddit.com/r/ukraine/comments/abc/test"),
+        ),
+        patch.object(core, "download", new=AsyncMock(side_effect=RuntimeError("no video"))),
+        patch("downloader.platforms.generic.aiohttp.ClientSession", _FakeSession),
+    ):
+        media = await svc.download("https://www.reddit.com/r/reddit_ukr/s/4TGTpYR7ps")
+        assert media.is_gallery is True
+        assert len(media.gallery_items) == 2
+        assert media.artist == "tester"
+        assert media.filesize == 16
+        assert media.source_url == "https://www.reddit.com/r/reddit_ukr/s/4TGTpYR7ps"
+        assert media.temp_dir is not None and media.temp_dir.exists()
+        media.cleanup()
+        assert not media.temp_dir.exists()
+
+
+@pytest.mark.asyncio
+async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
+    from downloader.platforms.generic import TwitterService
+
+    core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
+    svc = TwitterService(core)
+
+    canon, user, tid = svc.normalize_tweet_url(
+        "https://x.com/HansAFNCRranger/status/2130375337036955875/video/1?a=5-PIDtZd4wZ0hGB-pUQ&s=35"
+    )
+    assert canon == "https://x.com/HansAFNCRranger/status/2130375337036955875"
+    assert user == "HansAFNCRranger"
+    assert tid == "2130375337036955875"
+
+    canon2, _, _ = svc.normalize_tweet_url("https://vxtwitter.com/alice/status/999")
+    assert canon2 == "https://x.com/alice/status/999"
+
+    class _FakeResp:
+        def __init__(self, status: int, json_data=None, raw_bytes: bytes = b""):
+            self.status = status
+            self._json = json_data
+            self._bytes = raw_bytes
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def json(self, content_type=None):
+            return self._json
+
+        async def read(self):
+            return self._bytes
+
+    class _FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def get(self, url: str, **kwargs):
+            if "api.fxtwitter.com" in url:
+                return _FakeResp(
+                    200,
+                    json_data={
+                        "code": 200,
+                        "tweet": {
+                            "text": "Photo tweet",
+                            "author": {"name": "Hans"},
+                            "media": {
+                                "all": [
+                                    {"type": "photo", "url": "https://pbs.twimg.com/media/1.jpg"}
+                                ]
+                            },
+                        },
+                    },
+                )
+            return _FakeResp(200, raw_bytes=b"jpegdata")
+
+    with (
+        patch.object(
+            core,
+            "download",
+            new=AsyncMock(side_effect=RuntimeError("ERROR: [twitter] 2130375337036955875: Media #1 is not a video")),
+        ),
+        patch("downloader.platforms.generic.aiohttp.ClientSession", _FakeSession),
+    ):
+        media = await svc.download(
+            "https://x.com/HansAFNCRranger/status/2130375337036955875/video/1?a=5-PIDtZd4wZ0hGB-pUQ&s=35"
+        )
+        assert media.is_gallery is False
+        assert media.filepath.suffix == ".jpg"
+        assert media.title == "Photo tweet"
+        assert media.artist == "Hans"
+        assert media.filesize == 8
+        media.cleanup()

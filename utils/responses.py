@@ -60,3 +60,8 @@ async def safe_reply_audio(message: Message, **kwargs: Any) -> Message | None:
 async def safe_reply_media_group(message: Message, **kwargs: Any) -> list[Message] | None:
     """Send media group as reply, falling back to answer_media_group if original message was deleted."""
     return await _safe_send(message, "reply_media_group", "answer_media_group", **kwargs)
+
+
+async def safe_reply_animation(message: Message, **kwargs: Any) -> Message | None:
+    """Send animation/GIF as reply, falling back to answer_animation if original message was deleted."""
+    return await _safe_send(message, "reply_animation", "answer_animation", **kwargs)
