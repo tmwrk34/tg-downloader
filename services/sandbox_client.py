@@ -182,20 +182,24 @@ class PythonSandboxClient:
             logger.debug("Failed to upload file to sandbox (%s): %s", endpoint, exc)
         return None
 
-    async def get_forma_spec(self) -> dict[str, Any]:
-        """Fetch the compact Forma 3D DSL language reference from the sandbox."""
-        endpoint = f"{self.sandbox_url}/forma/spec"
+    async def get_sculta_spec(self) -> dict[str, Any]:
+        """Fetch the compact Sculta 3D DSL language reference from the sandbox."""
+        endpoint = f"{self.sandbox_url}/sculta/spec"
         client_timeout = aiohttp.ClientTimeout(total=10.0)
         try:
             async with self._client_session(client_timeout) as session:
                 async with session.get(endpoint) as resp:
                     if resp.status != 200:
-                        return {"ok": False, "error": f"Forma spec HTTP {resp.status}"}
+                        return {"ok": False, "error": f"Sculta spec HTTP {resp.status}"}
                     return await resp.json(content_type=None)
         except Exception as exc:
-            return {"ok": False, "error": f"Failed to reach Forma spec endpoint: {exc}"}
+            return {"ok": False, "error": f"Failed to reach Sculta spec endpoint: {exc}"}
 
-    async def execute_forma(
+    async def get_forma_spec(self) -> dict[str, Any]:
+        """Backwards-compatible alias for `get_sculta_spec`."""
+        return await self.get_sculta_spec()
+
+    async def execute_sculta(
         self,
         script: str,
         output_format: str = "stl",
@@ -205,16 +209,16 @@ class PythonSandboxClient:
         session_id: str | None = None,
     ) -> tuple[dict[str, Any], list[tuple[bytes, str]], list[tuple[bytes, str]]]:
         """
-        Evaluate a `.forma` 3D script in the sandbox.
+        Evaluate a `.sculta` 3D script in the sandbox.
 
         Returns `(tool_output_dict, decoded_preview_images, decoded_model_files)`.
         """
         cleaned = (script or "").strip()
         if not cleaned:
-            return {"ok": False, "error": "Forma script cannot be empty."}, [], []
+            return {"ok": False, "error": "Sculta script cannot be empty."}, [], []
 
         eff_timeout = max(1, min(int(timeout or 25), 45))
-        endpoint = f"{self.sandbox_url}/forma/eval"
+        endpoint = f"{self.sandbox_url}/sculta/eval"
         client_timeout = aiohttp.ClientTimeout(total=max(self.http_timeout, eff_timeout + 10.0))
 
         payload: dict[str, Any] = {
@@ -239,27 +243,27 @@ class PythonSandboxClient:
                         return (
                             {
                                 "ok": False,
-                                "error": f"Forma sandbox returned HTTP {resp.status}: {body}",
+                                "error": f"Sculta sandbox returned HTTP {resp.status}: {body}",
                             },
                             [],
                             [],
                         )
                     data = await resp.json(content_type=None)
         except TimeoutError:
-            return {"ok": False, "error": "Forma evaluation timed out."}, [], []
+            return {"ok": False, "error": "Sculta evaluation timed out."}, [], []
         except aiohttp.ClientError as exc:
-            logger.warning("Forma sandbox unreachable (%s): %s", endpoint, exc)
+            logger.warning("Sculta sandbox unreachable (%s): %s", endpoint, exc)
             return (
                 {
                     "ok": False,
-                    "error": f"Forma sandbox ({self.sandbox_url}) is unreachable: {exc}",
+                    "error": f"Sculta sandbox ({self.sandbox_url}) is unreachable: {exc}",
                 },
                 [],
                 [],
             )
         except Exception as exc:
-            logger.exception("Unexpected error calling Forma sandbox")
-            return {"ok": False, "error": f"Forma sandbox error: {exc}"}, [], []
+            logger.exception("Unexpected error calling Sculta sandbox")
+            return {"ok": False, "error": f"Sculta sandbox error: {exc}"}, [], []
 
         decoded_images: list[tuple[bytes, str]] = []
         image_names: list[str] = []
@@ -307,3 +311,22 @@ class PythonSandboxClient:
                 "and will be sent directly to the Telegram chat."
             )
         return tool_output, decoded_images, decoded_files
+
+    async def execute_forma(
+        self,
+        script: str,
+        output_format: str = "stl",
+        filename: str = "model",
+        include_blueprint: bool = False,
+        timeout: int = 25,
+        session_id: str | None = None,
+    ) -> tuple[dict[str, Any], list[tuple[bytes, str]], list[tuple[bytes, str]]]:
+        """Backwards-compatible alias for `execute_sculta`."""
+        return await self.execute_sculta(
+            script=script,
+            output_format=output_format,
+            filename=filename,
+            include_blueprint=include_blueprint,
+            timeout=timeout,
+            session_id=session_id,
+        )

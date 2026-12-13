@@ -1,6 +1,6 @@
 # tg-downloader
 
-All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Munito AI**, **Mem0 + Qdrant**, **SearXNG**, **Microsoft Edge Neural TTS**, a pure-Python **2.5D LivLiv** animated avatar renderer, and an isolated **Python + Forma 3D** sandbox — tuned to run cleanly on a Raspberry Pi via Docker Compose.
+All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Munito AI**, **Mem0 + Qdrant**, **SearXNG**, **Microsoft Edge Neural TTS**, a pure-Python **2.5D LivLiv** animated avatar renderer, and an isolated **Python + Sculta 3D** sandbox — tuned to run cleanly on a Raspberry Pi via Docker Compose.
 
 ---
 
@@ -31,11 +31,11 @@ All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Muni
   - Pure-Python 30 FPS 384×384 MP4 renderer powered by **LivLiv `.livliv` multi-layer character rigs** (**🤵 Elio** `k02.livliv` & **😈 Lilith** `v05.livliv`) — zero headless browser overhead.
   - Features critically-damped spring-damper physics (head/hair secondary motion), sub-pixel bilinear affine transforms, continuous linear crossfaded 5-viseme lip-sync, eye gaze saccades, smooth 6-frame blinking, and 5 layered expressions (`neutral`, `smile`, `shy`, `angry`, `sad`) auto-detected from text or chosen explicitly (`/circle smile <text>`).
 
-### 🐍 Isolated Python Sandbox & 🧊 Forma 3D CAD
+### 🐍 Isolated Python Sandbox & 🧊 Sculta 3D CAD
 - Runs in a dedicated hardened container (`python-sandbox`) on an **`internal: true`** Docker network (**no internet, no secrets**, `read_only: true`, `cap_drop: ALL`, `256 MB tmpfs`, `512 MB RAM`).
 - **Persistent Per-Chat Sessions**: Files persist across tool calls for **15 minutes** (auto-pruned by TTL, or cleared manually via `reset_sandbox`) so the bot can build complex scripts and 3D models incrementally.
-- **`run_python`**: Python 3.13 with `numpy`, `pillow`, `matplotlib`, and the `forma` CLI. Any new `.png`/`.jpg`/`.gif` saved during execution is automatically sent to Telegram (GIFs play as looping animations).
-- **`forma_spec` & `generate_3d_model`**: Native ~1.2 MB Rust **Forma** CAD engine (`wrong-nebula/forma`) — compiles `.forma` scripts into `.stl`, `.glb`, `.obj`, `.step`, or `.3mf` files, renders a 4-view studio PNG preview (no GPU required), and generates optional SVG blueprints.
+- **`run_python`**: Python 3.13 with `numpy`, `pillow`, `matplotlib`, and the `sculta` CLI. Any new `.png`/`.jpg`/`.gif` saved during execution is automatically sent to Telegram (GIFs play as looping animations).
+- **`sculta_spec` & `generate_3d_model`**: Native ~1.7 MB Rust **Sculta** CAD engine (`wrong-nebula/sculta`, formerly Forma) — compiles `.sculta` scripts into `.stl`, `.glb`, `.obj`, `.step`, or `.3mf` files, renders a 4-view studio PNG preview (no GPU required), and generates optional SVG blueprints.
 
 ### 🎬 Media Downloader & 2GB Uploads
 - **Platforms**: **TikTok** (videos, shortlinks, photo slideshows + audio), **Instagram** (Reels, Posts, Carousels with Netscape cookie auth), **YouTube** (instant Shorts, quality/MP3 picker for videos), and **Pinterest** (images, videos, idea pins, `pin.it` shortlinks).
@@ -90,7 +90,7 @@ tg-downloader/
 ├── assets/avatars/livliv/  # LivLiv 2.5D character rigs (k02.livliv Elio, v05.livliv Lilith)
 ├── prompts/                # Factory system_prompt.txt
 ├── searxng/                # Local SearXNG settings.yml (JSON enabled, safesearch=0)
-├── sandbox/                # Hardened offline Python 3.13 + Rust Forma 3D microservice
+├── sandbox/                # Hardened offline Python 3.13 + Rust Sculta 3D microservice
 ├── handlers/               # aiogram 3 routers (ai, ai_memory, ai_prompt, ai_voice,
 │                           # downloader, dice, quote, chatter, games, base)
 ├── downloader/             # yt-dlp core + platform modules (tiktok, instagram, youtube, pinterest)
@@ -142,7 +142,7 @@ uv run python bot.py
 | `MUNITO_SYSTEM_PROMPT` | `prompts/system_prompt.txt` | Optional env override for system prompt |
 | `MUNITO_MAX_TOOL_ROUNDS` | `60` | Hard cap on agentic tool-calling rounds (`1–60`) |
 | `SEARXNG_URL` | `http://searxng:8080` | Self-hosted SearXNG endpoint |
-| `PYTHON_SANDBOX_URL` | `http://python-sandbox:8090` | Isolated Python + Forma 3D sandbox endpoint |
+| `PYTHON_SANDBOX_URL` | `http://python-sandbox:8090` | Isolated Python + Sculta 3D sandbox endpoint |
 | `MEM0_ENABLED` / `MEM0_QDRANT_PATH` | `true` / `./data/qdrant` | Local Mem0 + embedded Qdrant storage |
 
 ---
@@ -162,4 +162,4 @@ uv run pytest
 ## Credits & Attribution
 
 - **Characters: LivLiv (livliv.ai)** — Elio (`k02.livliv`) and Lilith (`v05.livliv`) 2.5D character rigs used under the [LivLiv Featured Characters License 1.1](https://livliv.ai/licenses/samples).
-- **Forma 3D CAD** — [wrong-nebula/forma](https://github.com/wrong-nebula/forma).
+- **Sculta 3D CAD** — [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta) (formerly Forma).

@@ -57,7 +57,7 @@ HELP_MANUAL_HTML = (
     "• <code>/chatter learn on|off</code> — Enable or disable vocabulary learning.\n"
     "• <code>/chatter clear</code> — Wipe this chat's learned vocabulary.\n\n"
     "🤖 <b>Munito AI Assistant &amp; Tavern Archives:</b>\n"
-    "• Tag <code>@bard_taverna_bot &lt;question&gt;</code> or reply to any message/photo/GIF/video — supports web search, MP3 music, voice replies, 2.5D video circles, Python sandbox, and Forma 3D CAD.\n"
+    "• Tag <code>@bard_taverna_bot &lt;question&gt;</code> or reply to any message/photo/GIF/video — supports web search, MP3 music, voice replies, 2.5D video circles, Python sandbox, and Sculta 3D CAD.\n"
     "• <code>/ai</code> — Interactive assistant card (status, model switch, reasoning effort, context, token stats).\n"
     "• <code>/memory</code> (aliases: <code>/lore</code>, <code>/досьє</code>) — Inspect hybrid long-term tavern archives, search memories (<code>/memory search &lt;query&gt;</code>), view/clean dossiers (<code>/memory dossier</code>, <code>/memory dedup</code>, <code>/memory forget &lt;query&gt;</code>).\n"
     "• <code>/prompt</code> (aliases: <code>/sysprompt</code>, <code>/системник</code>) — View active system prompt. Admins can update it (<code>/prompt set &lt;text&gt;</code>) or reset (<code>/prompt reset</code>).\n\n"

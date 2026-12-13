@@ -1,4 +1,4 @@
-FROM rust:1-slim-bookworm AS forma-builder
+FROM rust:1-slim-bookworm AS sculta-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
@@ -6,9 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-RUN git clone --depth 1 https://github.com/wrong-nebula/forma.git && \
-    cd forma && \
-    cargo build --release --bin forma
+RUN git clone --depth 1 https://github.com/wrong-nebula/sculta.git && \
+    cd sculta && \
+    cargo build --release --bin sculta
 
 FROM python:3.13-slim-bookworm
 
@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir \
     pillow \
     matplotlib
 
-COPY --from=forma-builder /build/forma/target/release/forma /usr/local/bin/forma
+COPY --from=sculta-builder /build/sculta/target/release/sculta /usr/local/bin/sculta
+RUN ln -s /usr/local/bin/sculta /usr/local/bin/forma
 
 WORKDIR /sandbox
 COPY server.py /sandbox/server.py

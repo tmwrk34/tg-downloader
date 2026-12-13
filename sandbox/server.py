@@ -47,8 +47,9 @@ MAX_MODEL_BYTES = 20 * 1024 * 1024
 SESSION_TTL_SECONDS = 900  # 15 minutes of inactivity
 SESSIONS_ROOT = Path(tempfile.gettempdir()) / "sessions"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-ALLOWED_FORMA_FORMATS = {"stl", "glb", "obj", "step", "3mf"}
-FORMA_BIN = os.getenv("FORMA_BIN", "forma")
+ALLOWED_SCULTA_FORMATS = {"stl", "glb", "obj", "step", "3mf"}
+ALLOWED_FORMA_FORMATS = ALLOWED_SCULTA_FORMATS
+SCULTA_BIN = os.getenv("SCULTA_BIN") or os.getenv("FORMA_BIN") or "sculta"
 
 
 def _sanitize_session_id(session_id: str | None) -> str | None:
@@ -254,14 +255,14 @@ def execute_code(
             os.utime(work_dir, None)
 
 
-def get_forma_spec() -> dict[str, Any]:
-    """Return the compact Forma language reference via `forma spec`."""
-    forma_exe = shutil.which(FORMA_BIN)
-    if not forma_exe:
-        return {"ok": False, "error": "Forma binary is not installed in this sandbox."}
+def get_sculta_spec() -> dict[str, Any]:
+    """Return the compact Sculta language reference via `sculta spec`."""
+    sculta_exe = shutil.which(SCULTA_BIN) or shutil.which("forma")
+    if not sculta_exe:
+        return {"ok": False, "error": "Sculta binary is not installed in this sandbox."}
     try:
         proc = subprocess.run(
-            [forma_exe, "spec"],
+            [sculta_exe, "spec"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -269,13 +270,13 @@ def get_forma_spec() -> dict[str, Any]:
             timeout=5,
         )
         if proc.returncode != 0:
-            return {"ok": False, "error": (proc.stderr or "forma spec failed").strip()}
+            return {"ok": False, "error": (proc.stderr or "sculta spec failed").strip()}
         return {"ok": True, "spec": proc.stdout.strip()}
     except Exception as exc:
-        return {"ok": False, "error": f"Failed to run forma spec: {exc}"}
+        return {"ok": False, "error": f"Failed to run sculta spec: {exc}"}
 
 
-def execute_forma(
+def execute_sculta(
     script: str,
     output_format: str = "stl",
     filename: str = "model",
@@ -283,14 +284,14 @@ def execute_forma(
     timeout: int = DEFAULT_TIMEOUT,
     session_id: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a `.forma` 3D modeling script and return rendered PNG preview + 3D model file(s)."""
+    """Evaluate a `.sculta` 3D modeling script and return rendered PNG preview + 3D model file(s)."""
     cleaned_script = (script or "").strip()
     if not cleaned_script:
         return {
             "ok": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": "Empty Forma script provided.",
+            "stderr": "Empty Sculta script provided.",
             "images": [],
             "files": [],
         }
@@ -299,24 +300,24 @@ def execute_forma(
             "ok": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": f"Forma script exceeds max length ({MAX_CODE_CHARS} chars).",
+            "stderr": f"Sculta script exceeds max length ({MAX_CODE_CHARS} chars).",
             "images": [],
             "files": [],
         }
 
-    forma_exe = shutil.which(FORMA_BIN)
-    if not forma_exe:
+    sculta_exe = shutil.which(SCULTA_BIN) or shutil.which("forma")
+    if not sculta_exe:
         return {
             "ok": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": "Forma binary is not installed in this sandbox.",
+            "stderr": "Sculta binary is not installed in this sandbox.",
             "images": [],
             "files": [],
         }
 
     fmt = (output_format or "stl").strip().lower().lstrip(".")
-    if fmt not in ALLOWED_FORMA_FORMATS:
+    if fmt not in ALLOWED_SCULTA_FORMATS:
         fmt = "stl"
 
     safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", (filename or "model").strip()).strip("_") or "model"
@@ -324,7 +325,7 @@ def execute_forma(
     eff_timeout = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
 
     work_dir, should_cleanup = _resolve_workspace(session_id)
-    script_path = work_dir / f"{safe_stem}.forma"
+    script_path = work_dir / f"{safe_stem}.sculta"
     model_path = work_dir / f"{safe_stem}.{fmt}"
     preview_path = work_dir / f"{safe_stem}_preview.png"
     blueprint_path = work_dir / f"{safe_stem}_blueprint.svg"
@@ -332,7 +333,7 @@ def execute_forma(
     try:
         script_path.write_text(cleaned_script, encoding="utf-8")
         cmd = [
-            forma_exe,
+            sculta_exe,
             "eval",
             "--strict",
             "--out",
@@ -400,7 +401,7 @@ def execute_forma(
             "ok": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": f"Forma evaluation timed out after {eff_timeout}s.",
+            "stderr": f"Sculta evaluation timed out after {eff_timeout}s.",
             "timed_out": True,
             "images": [],
             "files": [],
@@ -410,6 +411,11 @@ def execute_forma(
             shutil.rmtree(work_dir, ignore_errors=True)
         elif work_dir.is_dir():
             os.utime(work_dir, None)
+
+
+# Backwards-compatible aliases
+get_forma_spec = get_sculta_spec
+execute_forma = execute_sculta
 
 
 class SandboxHandler(BaseHTTPRequestHandler):
@@ -429,14 +435,14 @@ class SandboxHandler(BaseHTTPRequestHandler):
         if path == "/health":
             self._send_json(200, {"status": "ok"})
             return
-        if path == "/forma/spec":
-            self._send_json(200, get_forma_spec())
+        if path in ("/sculta/spec", "/forma/spec"):
+            self._send_json(200, get_sculta_spec())
             return
         self._send_json(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
         path = self.path.rstrip("/")
-        if path not in ("/execute", "/forma/eval", "/reset", "/upload"):
+        if path not in ("/execute", "/sculta/eval", "/forma/eval", "/reset", "/upload"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -483,7 +489,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
             code = str(data.get("code") or "")
             result = execute_code(code=code, timeout=timeout_int, session_id=session_id)
         else:
-            result = execute_forma(
+            result = execute_sculta(
                 script=str(data.get("script") or ""),
                 output_format=str(data.get("format") or "stl"),
                 filename=str(data.get("filename") or "model"),

@@ -241,8 +241,8 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "run_python",
             "description": (
-                "Execute a Python 3.13 script in a persistent per-chat offline sandbox (256MB workspace, files persist across calls for 15 min; has numpy, pillow, matplotlib, and `forma` CLI). "
-                "You can build large `.forma` models incrementally across multiple calls, read/edit files from previous calls, or render rotating 3D GIFs. "
+                "Execute a Python 3.13 script in a persistent per-chat offline sandbox (256MB workspace, files persist across calls for 15 min; has numpy, pillow, matplotlib, and `sculta` CLI). "
+                "You can build large `.sculta` models incrementally across multiple calls, read/edit files from previous calls, or render rotating 3D GIFs. "
                 "Any NEW .png/.jpg/.gif file saved during the call is automatically sent to the Telegram chat (GIFs play as looping animations)."
             ),
             "parameters": {
@@ -264,10 +264,10 @@ AI_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "forma_spec",
+            "name": "sculta_spec",
             "description": (
-                "Get the compact (~355 token) language reference for the Forma 3D CAD engine. "
-                "Call this first before writing a `.forma` script if you need to check exact Forma syntax, primitives, or transforms."
+                "Get the compact language reference for the Sculta 3D CAD engine (formerly Forma). "
+                "Call this first before writing a `.sculta` script if you need to check exact Sculta-Pipe syntax, primitives, or transforms."
             ),
             "parameters": {
                 "type": "object",
@@ -281,10 +281,10 @@ AI_TOOLS: list[dict[str, Any]] = [
             "name": "generate_3d_model",
             "description": (
                 "REQUIRED for all 3D object/model/CAD generation requests. "
-                "Compile a Forma 3D modeling script (`.forma`) into a 3D file (.stl, .glb, .obj, .step, .3mf), "
+                "Compile a Sculta 3D modeling script (`.sculta`, Sculta-Pipe syntax) into a 3D file (.stl, .glb, .obj, .step, .3mf), "
                 "a 4-view studio PNG preview render, and an optional SVG blueprint. "
                 "Uses pipe syntax, e.g.: `part = box(4, 2, 0.4) | cut(cyl(0.5, 1)) | move(0, 0, 1)`. "
-                "Call `forma_spec` first to verify exact primitives/transforms. "
+                "Call `sculta_spec` first to verify exact primitives/transforms. "
                 "The preview image and 3D model file are automatically sent directly to the Telegram chat."
             ),
             "parameters": {
@@ -292,7 +292,7 @@ AI_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "script": {
                         "type": "string",
-                        "description": "Forma DSL script defining the 3D model (call `forma_spec` first if unsure about syntax).",
+                        "description": "Sculta-Pipe DSL script defining the 3D model (call `sculta_spec` first if unsure about syntax).",
                     },
                     "output_format": {
                         "type": "string",

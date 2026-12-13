@@ -15,7 +15,7 @@ from utils.telegram_media import extract_video_storyboard_sync
 def test_ai_tools_includes_run_python():
     names = {t["function"]["name"] for t in AI_TOOLS}
     assert "run_python" in names
-    assert "forma_spec" in names
+    assert "sculta_spec" in names
     assert "generate_3d_model" in names
     assert "reset_sandbox" in names
 
@@ -163,7 +163,7 @@ async def test_munito_executes_run_python_and_attaches_images():
 
 
 @pytest.mark.asyncio
-async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
+async def test_munito_executes_sculta_3d_model_and_attaches_preview_and_file():
     svc = MunitoAIService(api_key="test-key", db_path=":memory:")
     messages: list[dict] = []
     attached_images: list[dict] = []
@@ -174,12 +174,12 @@ async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
     with (
         patch.object(
             svc.sandbox_client,
-            "get_forma_spec",
+            "get_sculta_spec",
             new=AsyncMock(return_value={"ok": True, "spec": "box(w, d, h) | cut(cyl(r, h))"}),
         ),
         patch.object(
             svc.sandbox_client,
-            "execute_forma",
+            "execute_sculta",
             new=AsyncMock(
                 return_value=(
                     {
@@ -199,7 +199,7 @@ async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
             [
                 {
                     "id": "call_spec",
-                    "function": {"name": "forma_spec", "arguments": "{}"},
+                    "function": {"name": "sculta_spec", "arguments": "{}"},
                 },
                 {
                     "id": "call_3d",
@@ -222,7 +222,7 @@ async def test_munito_executes_forma_3d_model_and_attaches_preview_and_file():
         )
 
     assert len(messages) == 2
-    assert messages[0]["name"] == "forma_spec"
+    assert messages[0]["name"] == "sculta_spec"
     assert "box(" in messages[0]["content"]
     assert messages[1]["name"] == "generate_3d_model"
     assert "flange.stl" in messages[1]["content"]

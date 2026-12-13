@@ -93,7 +93,7 @@ jobs:
           DOCKER_BUILDKIT: "1"
           COMPOSE_DOCKER_CLI_BUILD: "1"
         run: |
-          # Only rebuild python-sandbox (which compiles Rust Forma) if sandbox/ changed or image is missing
+          # Only rebuild python-sandbox (which compiles Rust Sculta) if sandbox/ changed or image is missing
           SANDBOX_IMG=$(docker compose images -q python-sandbox 2>/dev/null || true)
           if [ -z "$SANDBOX_IMG" ] || git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -q "^sandbox/"; then
             docker compose build

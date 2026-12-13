@@ -270,15 +270,15 @@ async def execute_tool_calls(
                         break
                     attached_images.append({"bytes": img_bytes, "filename": fname, "caption": ""})
 
-        elif func_name == "forma_spec":
-            tool_output = await service.sandbox_client.get_forma_spec()
+        elif func_name in ("sculta_spec", "forma_spec"):
+            tool_output = await service.sandbox_client.get_sculta_spec()
 
         elif func_name == "generate_3d_model":
             script = str(args.get("script") or "")
             out_fmt = str(args.get("output_format") or "stl").strip().lower()
             fname = str(args.get("filename") or "model").strip()
             inc_bp = bool(args.get("include_blueprint", False))
-            tool_output, prev_images, model_files = await service.sandbox_client.execute_forma(
+            tool_output, prev_images, model_files = await service.sandbox_client.execute_sculta(
                 script=script,
                 output_format=out_fmt,
                 filename=fname,
