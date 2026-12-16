@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import re
 
@@ -95,6 +96,17 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     image_mime = "image/jpeg" if image_bytes else None
     user_id = message.from_user.id if message.from_user else None
     user_name = message.from_user.first_name if message.from_user else None
+    chat_logger = getattr(bot, "chat_logger", None)
+
+    if chat_logger:
+        chat_logger.log_mention(
+            chat_id,
+            user_name,
+            prompt,
+            has_image=bool(image_bytes),
+            media_note=media_note,
+            context_preview=context_text,
+        )
 
     attached_images: list[dict[str, object]] = []
     attached_files: list[dict[str, object]] = []
@@ -124,8 +136,23 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
             if str(e).strip()
             else f"{type(e).__name__} (request timed out or failed)"
         )
+        if chat_logger:
+            chat_logger.log_error(chat_id, "AI generation failed", err_msg)
+            chat_title = message.chat.title or message.chat.first_name or str(chat_id)
+            await chat_logger.send_error_alert(active_bot, chat_id, chat_title, err_msg)
         await safe_reply(message, f"❌ AI Error: {err_msg}")
         return
+
+    if chat_logger:
+        chat_logger.log_reply(
+            chat_id,
+            reply_text,
+            images=len(attached_images),
+            files=len(attached_files),
+            audio=len(attached_audio),
+            voices=len(attached_voices),
+            circles=len(attached_video_notes),
+        )
 
     raw_chunks = split_telegram_message(reply_text)
     for idx, raw_chunk in enumerate(raw_chunks):
@@ -533,6 +560,20 @@ async def chatter_message_listener(message: Message, active_bot: Bot | None = No
                     content=rec_text,
                     user_id=sender_id,
                 )
+                chat_logger = getattr(bot, "chat_logger", None)
+                if chat_logger:
+                    media_kind = (
+                        "photo"
+                        if message.photo
+                        else "animation"
+                        if message.animation
+                        else "video"
+                        if message.video
+                        else "video_note"
+                        if message.video_note
+                        else None
+                    )
+                    chat_logger.log_heard(message.chat.id, sender_name, raw_text, media_kind)
         except Exception as e:
             logger.debug("Failed to passively ingest message into AI memory/style: %s", e)
 
@@ -570,10 +611,108 @@ async def chatter_message_listener(message: Message, active_bot: Bot | None = No
             )
 
 
+@ai_router.message(Command("logs", "лог", "логи"))
+async def logs_command_handler(message: Message, command: CommandObject) -> None:
+    """Admin command to inspect, download, or clear per-chat trace logs."""
+    user_id = message.from_user.id if message.from_user else 0
+    chat_id = message.chat.id
+
+    if not await is_chat_admin(message.bot, chat_id, user_id):
+        await safe_reply(message, "⚠️ Only chat administrators can access chat logs.")
+        return
+
+    chat_logger = getattr(bot, "chat_logger", None)
+    if chat_logger is None:
+        await safe_reply(message, "⚠️ Chat logger is not initialized.")
+        return
+
+    args = (command.args or "").strip().split()
+    target_chat_id = chat_id
+
+    # Allow superadmins to inspect another chat's logs from private DM: `/logs -100123456 [file|errors|20]`
+    if args and (args[0].lstrip("-").isdigit()) and len(args[0]) >= 5:
+        if user_id in getattr(bot.config, "admin_user_ids", set()):
+            target_chat_id = int(args[0])
+            args = args[1:]
+
+    subcmd = args[0].lower() if args else ""
+
+    if subcmd == "clear":
+        cleared = await asyncio.to_thread(chat_logger.clear_chat_log, target_chat_id)
+        status = "cleared" if cleared else "was already empty"
+        await safe_reply(
+            message,
+            f"🧹 Chat log for <code>{target_chat_id}</code> {status}.",
+            parse_mode="HTML",
+        )
+        return
+
+    if subcmd == "file":
+        log_path = chat_logger.get_log_file_path(target_chat_id)
+        if not log_path.is_file():
+            await safe_reply(
+                message,
+                f"📭 No log file found yet for chat <code>{target_chat_id}</code>.",
+                parse_mode="HTML",
+            )
+            return
+        raw_bytes = await asyncio.to_thread(log_path.read_bytes)
+        if not raw_bytes:
+            await safe_reply(message, "📭 Log file is empty.")
+            return
+        await message.answer_document(
+            document=BufferedInputFile(raw_bytes, filename=log_path.name),
+            caption=f"📋 Trace log for chat {target_chat_id} ({len(raw_bytes) // 1024} KB)",
+        )
+        return
+
+    errors_only = subcmd in {"errors", "err", "error", "помилки"}
+    limit = 25
+    if subcmd.isdigit():
+        limit = max(1, min(int(subcmd), 80))
+    elif errors_only and len(args) > 1 and args[1].isdigit():
+        limit = max(1, min(int(args[1]), 80))
+
+    lines = await asyncio.to_thread(
+        chat_logger.get_recent_lines,
+        target_chat_id,
+        limit,
+        errors_only=errors_only,
+    )
+    stats = await asyncio.to_thread(chat_logger.get_log_stats, target_chat_id)
+
+    if not lines:
+        kind = "errors/warnings" if errors_only else "events"
+        await safe_reply(
+            message,
+            f"📭 No logged {kind} yet for chat <code>{target_chat_id}</code>.",
+            parse_mode="HTML",
+        )
+        return
+
+    header = (
+        f"📋 <b>Chat Logs</b> (<code>{target_chat_id}</code>)\n"
+        f"Showing last {len(lines)} {'errors/warns' if errors_only else 'events'} "
+        f"(total: {stats['total_lines']}, warns/errs: {stats['error_lines']}, "
+        f"{stats['size_bytes'] // 1024} KB)\n"
+    )
+    body = "\n".join(lines)
+    # Trim from the top if body exceeds Telegram's 4096-char message limit
+    max_body_chars = 3600
+    if len(body) > max_body_chars:
+        body = "...\n" + body[-max_body_chars:]
+    await safe_reply(
+        message,
+        f"{header}<pre>{html.escape(body)}</pre>",
+        parse_mode="HTML",
+    )
+
+
 __all__ = [
     "ai_callback_handler",
     "ai_command_handler",
     "ai_router",
+    "logs_command_handler",
     "memory_command_handler",
     "prompt_command_handler",
     "voice_callback_handler",

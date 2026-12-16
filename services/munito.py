@@ -93,8 +93,10 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         mem0_qdrant_path: str | Path = "./data/qdrant",
         mem0_dir: str | Path = "./data/mem0",
         max_tool_rounds: int | None = None,
+        chat_logger: Any = None,
     ) -> None:
         self.api_key = api_key
+        self.chat_logger = chat_logger
         self.default_model = model
         clean_base = (base_url or "https://api.munito.ai/inference/v1").strip().rstrip("/")
         if clean_base.endswith("/chat/completions"):
@@ -813,6 +815,13 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                     target_model,
                     chat_id,
                 )
+                if self.chat_logger:
+                    self.chat_logger.log_model(
+                        chat_id,
+                        target_model,
+                        "reasoning loop stall -> retrying with reasoning_effort=none",
+                        level="WARN",
+                    )
                 retry_payload = dict(payload)
                 retry_payload["reasoning_effort"] = "none"
                 data_r, (pr, cr, tr) = await self._send_completion_request(
@@ -913,6 +922,13 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
 
         if chat_id is not None:
             await self.record_usage(chat_id, p_tok, c_tok, t_tok)
+            if self.chat_logger:
+                self.chat_logger.log_model(
+                    chat_id,
+                    target_model,
+                    f"tokens={t_tok} (in={p_tok}, out={c_tok})"
+                    + (f" fallback={fallback_reason}" if fallback_reason else ""),
+                )
 
         raw_content = message_obj.get("content")
         # Never dump raw internal chain-of-thought (`reasoning`) into Telegram chat

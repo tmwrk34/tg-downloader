@@ -409,6 +409,9 @@ async def execute_tool_calls(
         else:
             continue
 
+        if getattr(service, "chat_logger", None):
+            service.chat_logger.log_tool(target_chat_id, str(func_name), args, tool_output)
+
         messages.append(
             {
                 "role": "tool",

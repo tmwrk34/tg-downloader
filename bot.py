@@ -20,6 +20,7 @@ from downloader import (
 )
 from middlewares import WhitelistMiddleware
 from services.cache import MediaCache
+from services.chat_logger import ChatLoggerService
 from services.chatter import ChatterService
 from services.dl_extras import DownloaderExtrasService
 from services.games import GamesWebServer
@@ -45,6 +46,10 @@ platform_registry = PlatformServiceRegistry(downloader_core)
 media_cache = MediaCache()
 dl_extras = DownloaderExtrasService()
 chatter_service = ChatterService()
+chat_logger = ChatLoggerService(
+    tracked_chat_ids=config.log_chat_ids,
+    alert_chat_id=config.alert_chat_id,
+)
 munito_service = MunitoAIService(
     api_key=config.munito_api_key,
     model=config.munito_model,
@@ -54,6 +59,7 @@ munito_service = MunitoAIService(
     python_sandbox_url=config.python_sandbox_url,
     mem0_enabled=config.mem0_enabled,
     mem0_qdrant_path=config.mem0_qdrant_path,
+    chat_logger=chat_logger,
 )
 worker_limiter = MediaWorkerLimiter(
     max_concurrent_downloads=config.max_concurrent_downloads,

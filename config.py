@@ -25,6 +25,8 @@ class AppConfig:
     mem0_qdrant_path: str = "./data/qdrant"
     webapp_port: int = 8080
     webapp_public_url: str | None = None
+    log_chat_ids: set[int] | None = None
+    alert_chat_id: int | None = None
 
     @property
     def max_payload_bytes(self) -> int:
@@ -138,6 +140,19 @@ def load_config() -> AppConfig:
         webapp_public_url.strip() if webapp_public_url and webapp_public_url.strip() else None
     )
 
+    raw_log_chat_ids = os.getenv("LOG_CHAT_IDS")
+    log_chat_ids: set[int] | None = None
+    if raw_log_chat_ids and raw_log_chat_ids.strip():
+        log_chat_ids, _, _ = parse_chat_ids(raw_log_chat_ids)
+
+    raw_alert_chat_id = os.getenv("ALERT_CHAT_ID")
+    alert_chat_id: int | None = None
+    if raw_alert_chat_id and raw_alert_chat_id.strip():
+        try:
+            alert_chat_id = int(raw_alert_chat_id.strip())
+        except ValueError as err:
+            raise ValueError(f"Invalid integer for ALERT_CHAT_ID: '{raw_alert_chat_id}'") from err
+
     return AppConfig(
         bot_token=token.strip(),
         allowed_chat_ids=all_ids,
@@ -156,4 +171,6 @@ def load_config() -> AppConfig:
         mem0_qdrant_path=mem0_qdrant_path,
         webapp_port=webapp_port,
         webapp_public_url=webapp_public_url,
+        log_chat_ids=log_chat_ids,
+        alert_chat_id=alert_chat_id,
     )
