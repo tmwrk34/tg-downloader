@@ -245,7 +245,7 @@ async def search_tracks_by_query(
 
 
 def format_shazam_track_html(track: dict[str, Any]) -> str:
-    """Format a recognized or searched Shazam track dict into a clean Telegram HTML card."""
+    """Format a recognized or searched Shazam track dict into a clean Telegram HTML caption."""
     title = html.escape(str(track.get("title") or "Unknown Track"))
     artist = html.escape(str(track.get("artist") or "Unknown Artist"))
     lines = [f"🎵 <b>{artist} — {title}</b>"]
@@ -259,16 +259,5 @@ def format_shazam_track_html(track: dict[str, Any]) -> str:
         meta_parts.append(f"🏷 {html.escape(str(track['genre']))}")
     if meta_parts:
         lines.append(" • ".join(meta_parts))
-
-    if track.get("matched_at_seconds"):
-        lines.append(f"⏱ Розпізнано з {track['matched_at_seconds']} с")
-
-    if track.get("shazam_url"):
-        url = html.escape(str(track["shazam_url"]))
-        lines.append(f'🔗 <a href="{url}">Відкрити в Shazam</a>')
-
-    if track.get("lyrics_snippet"):
-        snippet = html.escape(str(track["lyrics_snippet"]))
-        lines.append(f"\n<i>«{snippet}»</i>")
 
     return "\n".join(lines)

@@ -165,7 +165,7 @@ def test_parse_timestamp_arg_and_format_html():
     )
     assert "Kavinsky — Nightcall" in card
     assert "OutRun" in card
-    assert "https://www.shazam.com/track/999" in card
+    assert "shazam.com" not in card
 
 
 @pytest.mark.asyncio
@@ -187,24 +187,38 @@ async def test_search_tracks_by_query_and_shazam_command():
     assert res["result_count"] == 1
     assert res["tracks"][0]["title"] == "Nightcall"
 
-    # Test `/shazam Kavinsky Nightcall` Telegram command handler
+    # Test `/track Kavinsky Nightcall` directly downloads and sends MP3
     fake_bot = AsyncMock()
     msg = Message(
         message_id=10,
         date=datetime.datetime.now(datetime.UTC),
         chat=Chat(id=-1001, type="supergroup", title="Test"),
         from_user=User(id=1, is_bot=False, first_name="Illya"),
-        text="/shazam Kavinsky Nightcall",
+        text="/track Kavinsky Nightcall",
     ).as_(fake_bot)
+
+    fake_audio = {
+        "bytes": b"ID3fake-mp3",
+        "filename": "Kavinsky - Nightcall.mp3",
+        "title": "Nightcall",
+        "performer": "Kavinsky",
+        "duration": 258,
+        "thumbnail_bytes": None,
+    }
 
     with (
         patch("handlers.ai.search_tracks_by_query", new=AsyncMock(return_value=res)),
-        patch("handlers.ai.safe_reply", new=AsyncMock()) as mock_reply,
+        patch(
+            "handlers.ai.bot.munito_service.web_tools.search_and_download_audio",
+            new=AsyncMock(return_value=({"status": "attached"}, fake_audio)),
+        ),
+        patch.object(Message, "reply_audio", new_callable=AsyncMock) as mock_reply_audio,
     ):
         await shazam_command_handler(
-            msg, CommandObject(prefix="/", command="shazam", args="Kavinsky Nightcall")
+            msg, CommandObject(prefix="/", command="track", args="Kavinsky Nightcall")
         )
-        assert mock_reply.await_count == 1
-        sent_html = mock_reply.await_args[0][1]
-        assert "Kavinsky — Nightcall" in sent_html
-        assert mock_reply.await_args[1].get("reply_markup") is not None
+        assert mock_reply_audio.await_count == 1
+        kwargs = mock_reply_audio.await_args.kwargs
+        assert "Kavinsky — Nightcall" in kwargs["caption"]
+        assert kwargs["title"] == "Nightcall"
+        assert kwargs["performer"] == "Kavinsky"

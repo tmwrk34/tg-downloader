@@ -11,8 +11,6 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
     InputMediaPhoto,
     Message,
 )
@@ -47,21 +45,6 @@ from utils.typing import keep_typing
 logger = logging.getLogger(__name__)
 
 ai_router = Router(name="ai")
-
-# Short-lived in-memory lookup for `/shazam` inline download buttons (avoids 64-byte callback limit)
-_SHAZAM_DL_CACHE: dict[str, str] = {}
-_SHAZAM_DL_SEQ = 0
-
-
-def _register_shazam_dl(query: str) -> str:
-    global _SHAZAM_DL_SEQ
-    _SHAZAM_DL_SEQ += 1
-    token = str(_SHAZAM_DL_SEQ)
-    _SHAZAM_DL_CACHE[token] = query
-    if len(_SHAZAM_DL_CACHE) > 200:
-        oldest = next(iter(_SHAZAM_DL_CACHE))
-        _SHAZAM_DL_CACHE.pop(oldest, None)
-    return token
 
 
 async def _extract_bot_tag_prompt(message: Message, active_bot: Bot) -> tuple[bool, str]:
@@ -745,22 +728,95 @@ async def logs_command_handler(message: Message, command: CommandObject) -> None
     )
 
 
+async def _send_shazam_audio_track(
+    message: Message,
+    dl_query: str,
+    caption_html: str,
+    track_meta: dict[str, object] | None = None,
+) -> None:
+    """Download the recognized/searched track as MP3 and send it directly to Telegram."""
+    chat_id = message.chat.id
+    chat_logger = getattr(bot, "chat_logger", None)
+    active_bot = message.bot
+    cm = (
+        keep_typing(active_bot, chat_id, action="upload_voice")
+        if active_bot
+        else contextlib.nullcontext()
+    )
+    async with cm:
+        tool_out, audio_item = await bot.munito_service.web_tools.search_and_download_audio(
+            query=dl_query
+        )
+
+    if not audio_item or not isinstance(audio_item.get("bytes"), bytes):
+        err = tool_out.get("error") or "Не вдалося завантажити трек."
+        if chat_logger:
+            chat_logger.log_error(chat_id, f"/track download ({dl_query})", str(err))
+        await safe_reply(
+            message,
+            f"{caption_html}\n\n❌ {html.escape(str(err))}",
+            parse_mode="HTML",
+        )
+        return
+
+    raw_bytes: bytes = audio_item["bytes"]
+    fname = str(audio_item.get("filename") or "track.mp3")
+    title = (
+        str((track_meta or {}).get("title") or "").strip()
+        or str(audio_item.get("title") or "").strip()
+        or None
+    )
+    performer = (
+        str((track_meta or {}).get("artist") or "").strip()
+        or str(audio_item.get("performer") or "").strip()
+        or None
+    )
+    raw_dur = audio_item.get("duration")
+    duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
+    thumb_raw = audio_item.get("thumbnail_bytes")
+    thumbnail = (
+        BufferedInputFile(thumb_raw, filename="cover.jpg")
+        if isinstance(thumb_raw, bytes) and thumb_raw
+        else None
+    )
+    try:
+        await message.reply_audio(
+            audio=BufferedInputFile(raw_bytes, filename=fname),
+            caption=caption_html[:1024] if caption_html else None,
+            parse_mode="HTML",
+            title=title,
+            performer=performer,
+            duration=duration,
+            thumbnail=thumbnail,
+        )
+        if chat_logger:
+            chat_logger.log_event(chat_id, "TRACK", f"sent MP3 for {dl_query!r}")
+    except Exception as exc:
+        logger.warning("Failed to send /track audio: %s", exc)
+        if chat_logger:
+            chat_logger.log_error(chat_id, f"/track send_audio ({dl_query})", exc)
+        await safe_reply(
+            message,
+            f"{caption_html}\n\n❌ Не вдалося відправити аудіо: {html.escape(str(exc))}",
+            parse_mode="HTML",
+        )
+
+
 @ai_router.message(Command("shazam", "шазам", "track", "трек"))
 async def shazam_command_handler(message: Message, command: CommandObject) -> None:
     """
-    Standalone Shazam command supporting:
-    - Reply to (or caption on) a video / video_note / audio / voice (optional timestamp like `/shazam 0:20`)
-    - Direct text search by song title / artist / lyrics (`/shazam Darude Sandstorm`)
+    Standalone Shazam/Track command — recognizes music from video/audio/voice or searches
+    by title/artist and immediately sends the playable MP3 with a clean track caption.
     """
     raw_args = (command.args or "").strip()
     active_bot = message.bot
     chat_id = message.chat.id
+    chat_logger = getattr(bot, "chat_logger", None)
+    sender = message.from_user.first_name if message.from_user else "User"
 
-    # Check if media is attached on the replied message or this message
     audio_bytes: bytes | None = None
     offset_sec = parse_timestamp_arg(raw_args)
 
-    # Prefer media recognition when replying to media or sending media with `/shazam` (and args are empty or a timestamp)
     if active_bot and (not raw_args or offset_sec is not None):
         if message.reply_to_message:
             _, _, audio_bytes, _ = await extract_message_media(active_bot, message.reply_to_message)
@@ -768,6 +824,12 @@ async def shazam_command_handler(message: Message, command: CommandObject) -> No
             _, _, audio_bytes, _ = await extract_message_media(active_bot, message)
 
     if audio_bytes is not None:
+        if chat_logger:
+            chat_logger.log_event(
+                chat_id,
+                "TRACK",
+                f"from={sender} mode=media offset={offset_sec or 0.0}s",
+            )
         cm = (
             keep_typing(active_bot, chat_id, action="typing")
             if active_bot
@@ -778,35 +840,29 @@ async def shazam_command_handler(message: Message, command: CommandObject) -> No
 
         if not res.get("matched"):
             err = res.get("error") or res.get("message") or "Не вдалося розпізнати трек."
+            if chat_logger:
+                chat_logger.log_error(chat_id, "/track shazam", str(err))
             await safe_reply(message, f"🎧 {html.escape(str(err))}", parse_mode="HTML")
             return
 
-        card = format_shazam_track_html(res)
+        caption_html = format_shazam_track_html(res)
         dl_query = f"{res.get('artist', '')} - {res.get('title', '')}".strip(" -")
-        token = _register_shazam_dl(dl_query)
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="🎵 Завантажити MP3", callback_data=f"shazam_dl:{token}"
-                    )
-                ]
-            ]
-        )
-        await safe_reply(message, card, parse_mode="HTML", reply_markup=kb)
+        await _send_shazam_audio_track(message, dl_query, caption_html, track_meta=res)
         return
 
-    # Text search mode (`/shazam <title / artist>`)
     if not raw_args:
         await safe_reply(
             message,
-            "🎧 <b>Shazam — пошук музики</b>\n\n"
-            "• <b>З відео / кружечка / аудіо / голосового:</b> відповіси на повідомлення командою "
-            "<code>/shazam</code> (або з таймкодом <code>/shazam 0:20</code>)\n"
-            "• <b>По назві / виконавцю:</b> <code>/shazam Kavinsky Nightcall</code>",
+            "🎧 <b>Пошук і скачування треків (/track, /shazam)</b>\n\n"
+            "• <b>З відео / кружечка / аудіо / голосового:</b> відповіси командою "
+            "<code>/track</code> (або з таймкодом <code>/track 0:20</code>)\n"
+            "• <b>По назві / виконавцю:</b> <code>/track Kavinsky Nightcall</code>",
             parse_mode="HTML",
         )
         return
+
+    if chat_logger:
+        chat_logger.log_event(chat_id, "TRACK", f"from={sender} mode=search query={raw_args!r}")
 
     cm = (
         keep_typing(active_bot, chat_id, action="typing")
@@ -814,99 +870,16 @@ async def shazam_command_handler(message: Message, command: CommandObject) -> No
         else contextlib.nullcontext()
     )
     async with cm:
-        search_res = await search_tracks_by_query(raw_args, limit=5)
+        search_res = await search_tracks_by_query(raw_args, limit=3)
 
-    if not search_res.get("matched") or not search_res.get("tracks"):
-        err = search_res.get("error") or search_res.get("message") or "Нічого не знайдено."
-        await safe_reply(message, f"🎧 {html.escape(str(err))}", parse_mode="HTML")
-        return
-
-    tracks = search_res["tracks"]
-    top = tracks[0]
-    parts = [format_shazam_track_html(top)]
-    if len(tracks) > 1:
-        parts.append("\n<b>Інші збіги:</b>")
-        for idx, tr in enumerate(tracks[1:5], start=2):
-            t_artist = html.escape(str(tr.get("artist") or ""))
-            t_title = html.escape(str(tr.get("title") or ""))
-            t_url = tr.get("shazam_url")
-            if t_url:
-                parts.append(
-                    f'{idx}. <a href="{html.escape(str(t_url))}">{t_artist} — {t_title}</a>'
-                )
-            else:
-                parts.append(f"{idx}. {t_artist} — {t_title}")
-
-    buttons: list[list[InlineKeyboardButton]] = []
-    for idx, tr in enumerate(tracks[:3], start=1):
-        dl_q = f"{tr.get('artist', '')} - {tr.get('title', '')}".strip(" -")
-        tok = _register_shazam_dl(dl_q)
-        label = f"🎵 MP3 #{idx}: {dl_q[:32]}" if len(tracks) > 1 else "🎵 Завантажити MP3"
-        buttons.append([InlineKeyboardButton(text=label, callback_data=f"shazam_dl:{tok}")])
-
-    await safe_reply(
-        message,
-        "\n".join(parts),
-        parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
-    )
-
-
-@ai_router.callback_query(F.data.startswith("shazam_dl:"))
-async def shazam_download_callback(callback: CallbackQuery) -> None:
-    """Download and send MP3 audio for a Shazam track button."""
-    data = callback.data or ""
-    token = data.split(":", 1)[1] if ":" in data else ""
-    query = _SHAZAM_DL_CACHE.get(token)
-    if not query:
-        await callback.answer("⚠️ Кнопка застаріла — повтори /shazam.", show_alert=True)
-        return
-
-    await callback.answer("⏳ Завантажую MP3...")
-    target_msg = callback.message if isinstance(callback.message, Message) else None
-    if not target_msg:
-        return
-
-    active_bot = callback.bot
-    chat_id = target_msg.chat.id
-    cm = (
-        keep_typing(active_bot, chat_id, action="upload_voice")
-        if active_bot
-        else contextlib.nullcontext()
-    )
-    async with cm:
-        tool_out, audio_item = await bot.munito_service.web_tools.search_and_download_audio(
-            query=query
-        )
-
-    if not audio_item or not isinstance(audio_item.get("bytes"), bytes):
-        err = tool_out.get("error") or "Не вдалося завантажити трек."
-        await safe_reply(target_msg, f"❌ {html.escape(str(err))}", parse_mode="HTML")
-        return
-
-    raw_bytes: bytes = audio_item["bytes"]
-    fname = str(audio_item.get("filename") or "track.mp3")
-    title = str(audio_item.get("title") or "").strip() or None
-    performer = str(audio_item.get("performer") or "").strip() or None
-    raw_dur = audio_item.get("duration")
-    duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
-    thumb_raw = audio_item.get("thumbnail_bytes")
-    thumbnail = (
-        BufferedInputFile(thumb_raw, filename="cover.jpg")
-        if isinstance(thumb_raw, bytes) and thumb_raw
-        else None
-    )
-    try:
-        await target_msg.answer_audio(
-            audio=BufferedInputFile(raw_bytes, filename=fname),
-            title=title,
-            performer=performer,
-            duration=duration,
-            thumbnail=thumbnail,
-        )
-    except Exception as exc:
-        logger.warning("Failed to send Shazam downloaded audio: %s", exc)
-        await safe_reply(target_msg, f"❌ Не вдалося відправити аудіо: {exc}")
+    if search_res.get("matched") and search_res.get("tracks"):
+        top = search_res["tracks"][0]
+        caption_html = format_shazam_track_html(top)
+        dl_query = f"{top.get('artist', '')} - {top.get('title', '')}".strip(" -")
+        await _send_shazam_audio_track(message, dl_query, caption_html, track_meta=top)
+    else:
+        caption_html = f"🎵 <b>{html.escape(raw_args)}</b>"
+        await _send_shazam_audio_track(message, raw_args, caption_html)
 
 
 __all__ = [
@@ -917,7 +890,6 @@ __all__ = [
     "memory_command_handler",
     "prompt_command_handler",
     "shazam_command_handler",
-    "shazam_download_callback",
     "voice_callback_handler",
     "voice_command_handler",
 ]
