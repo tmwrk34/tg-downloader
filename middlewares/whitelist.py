@@ -46,9 +46,21 @@ class WhitelistMiddleware(BaseMiddleware):
         elif hasattr(event, "message") and hasattr(event.message, "chat"):
             chat = getattr(event.message, "chat", None)
             user = getattr(event, "from_user", None)
+        elif hasattr(event, "from_user"):
+            user = getattr(event, "from_user", None)
 
-        # If event has no chat associated, allow handler to process normally
+        # If event has no chat associated (e.g. InlineQuery), verify user against whitelist/admins
         if chat is None:
+            if user is not None and (
+                user.id not in self.allowed_chat_ids and user.id not in self.admin_user_ids
+            ):
+                username = f"@{user.username}" if user.username else "no_username"
+                logger.warning(
+                    "Unauthorized chatless event dropped: from_user=%s (%s)",
+                    user.id,
+                    username,
+                )
+                return None
             return await handler(event, data)
 
         # Drop unauthorized interactions

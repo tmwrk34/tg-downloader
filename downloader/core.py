@@ -181,7 +181,7 @@ class MediaDownloaderCore:
 
         return None
 
-    def _build_ytdl_base_opts(self) -> dict[str, Any]:
+    def _build_ytdl_base_opts(self, url: str | None = None) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -193,9 +193,16 @@ class MediaDownloaderCore:
             "postprocessor_args": {"ffmpeg": ["-threads", "2"]},
             "js_runtimes": {"node": {}},
         }
-        cookie_file = self._get_cookie_file()
-        if cookie_file:
-            opts["cookiefile"] = cookie_file
+        # Isolate Instagram session cookies so they are never sent to YouTube/TikTok/other hosts
+        url_low = (url or "").lower()
+        explicit_generic_cookies = bool((os.getenv("COOKIES_FILE") or "").strip())
+        should_attach_cookies = (
+            url is None or explicit_generic_cookies or "instagram.com" in url_low
+        )
+        if should_attach_cookies:
+            cookie_file = self._get_cookie_file()
+            if cookie_file:
+                opts["cookiefile"] = cookie_file
         return opts
 
     def _extract_metadata_sync(
@@ -203,7 +210,7 @@ class MediaDownloaderCore:
         url: str,
         custom_opts: dict[str, Any] | None,
     ) -> MediaMetadata:
-        opts = self._build_ytdl_base_opts()
+        opts = self._build_ytdl_base_opts(url=url)
         if custom_opts:
             opts.update(custom_opts)
 
@@ -265,7 +272,7 @@ class MediaDownloaderCore:
         temp_dir: Path,
         custom_opts: dict[str, Any] | None,
     ) -> DownloadedMedia:
-        opts = self._build_ytdl_base_opts()
+        opts = self._build_ytdl_base_opts(url=url)
 
         filename_template = "%(id)s.%(ext)s"
         merged_opts = dict(custom_opts) if custom_opts else {}

@@ -70,6 +70,7 @@ games_web_server = GamesWebServer(
     bot_token=config.bot_token,
     host="0.0.0.0",
     port=config.webapp_port,
+    allowed_chat_ids=config.allowed_chat_ids,
 )
 
 

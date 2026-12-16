@@ -30,6 +30,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +38,8 @@ from typing import Any
 
 HOST = os.getenv("SANDBOX_HOST", "0.0.0.0")
 PORT = int(os.getenv("SANDBOX_PORT", "8090"))
+MAX_CONCURRENT_EXECS = 2
+_EXEC_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_EXECS)
 MAX_TIMEOUT = 45
 DEFAULT_TIMEOUT = 25
 MAX_CODE_CHARS = 60000
@@ -166,6 +169,16 @@ def execute_code(
         }
 
     eff_timeout = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
+    if not _EXEC_SEMAPHORE.acquire(timeout=15):
+        return {
+            "ok": False,
+            "exit_code": -1,
+            "stdout": "",
+            "stderr": "Sandbox is busy executing other tasks. Please retry in a moment.",
+            "timed_out": False,
+            "images": [],
+        }
+
     work_dir, should_cleanup = _resolve_workspace(session_id)
     script_path = work_dir / "_script.py"
     call_start = time.time() - 0.05
@@ -249,6 +262,7 @@ def execute_code(
             "workspace_files": workspace_files[:30],
         }
     finally:
+        _EXEC_SEMAPHORE.release()
         if should_cleanup:
             shutil.rmtree(work_dir, ignore_errors=True)
         elif work_dir.is_dir():
@@ -323,6 +337,16 @@ def execute_sculta(
     safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", (filename or "model").strip()).strip("_") or "model"
     safe_stem = safe_stem[:48]
     eff_timeout = max(1, min(int(timeout or DEFAULT_TIMEOUT), MAX_TIMEOUT))
+    if not _EXEC_SEMAPHORE.acquire(timeout=15):
+        return {
+            "ok": False,
+            "exit_code": -1,
+            "stdout": "",
+            "stderr": "Sandbox is busy executing other tasks. Please retry in a moment.",
+            "timed_out": False,
+            "images": [],
+            "files": [],
+        }
 
     work_dir, should_cleanup = _resolve_workspace(session_id)
     script_path = work_dir / f"{safe_stem}.sculta"
@@ -407,6 +431,7 @@ def execute_sculta(
             "files": [],
         }
     finally:
+        _EXEC_SEMAPHORE.release()
         if should_cleanup:
             shutil.rmtree(work_dir, ignore_errors=True)
         elif work_dir.is_dir():

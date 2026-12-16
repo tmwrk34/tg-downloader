@@ -11,6 +11,7 @@ import hmac
 import json
 import logging
 import os
+import time
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -27,7 +28,12 @@ class ValidatedWebUser:
     language_code: str | None = None
 
 
-def validate_telegram_init_data(init_data_raw: str, bot_token: str) -> ValidatedWebUser | None:
+def validate_telegram_init_data(
+    init_data_raw: str,
+    bot_token: str,
+    *,
+    max_age_seconds: int = 86400,
+) -> ValidatedWebUser | None:
     """
     Validate Telegram WebApp initData string using bot token secret key.
     Returns ValidatedWebUser on success or None on signature mismatch/tampering.
@@ -63,6 +69,20 @@ def validate_telegram_init_data(init_data_raw: str, bot_token: str) -> Validated
         if not hmac.compare_digest(calculated_hash, received_hash):
             logger.warning("Telegram WebApp initData signature mismatch!")
             return None
+
+        # Reject stale/replayed initData payloads based on auth_date
+        auth_date_raw = data_dict.get("auth_date")
+        if auth_date_raw:
+            try:
+                auth_ts = int(auth_date_raw)
+                now_ts = int(time.time())
+                if (now_ts - auth_ts) > max_age_seconds or (auth_ts - now_ts) > 300:
+                    logger.warning(
+                        "Telegram WebApp initData expired or invalid auth_date=%s", auth_ts
+                    )
+                    return None
+            except ValueError:
+                return None
 
         user_raw = data_dict.get("user")
         if not user_raw:

@@ -22,10 +22,17 @@ STATIC_WEBAPP_DIR = Path(__file__).resolve().parent.parent.parent / "webapp"
 
 
 class GamesWebServer:
-    def __init__(self, bot_token: str, host: str = "0.0.0.0", port: int = 8080) -> None:
+    def __init__(
+        self,
+        bot_token: str,
+        host: str = "0.0.0.0",
+        port: int = 8080,
+        allowed_chat_ids: set[int] | None = None,
+    ) -> None:
         self.bot_token = bot_token
         self.host = host
         self.port = port
+        self.allowed_chat_ids = set(allowed_chat_ids) if allowed_chat_ids else None
         self.app = web.Application()
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
@@ -41,10 +48,10 @@ class GamesWebServer:
         self.app.router.add_get("/api/health", self._handle_health)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
 
-        # Serve static WebApp files
+        # Serve static WebApp files without directory listing
         poker_webapp_dir = STATIC_WEBAPP_DIR / "poker"
         poker_webapp_dir.mkdir(parents=True, exist_ok=True)
-        self.app.router.add_static("/poker", poker_webapp_dir, show_index=True)
+        self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "tavern-games-server"})
@@ -62,6 +69,12 @@ class GamesWebServer:
             chat_id = int(chat_id_raw or 0)
         except ValueError:
             await ws.send_json({"type": "error", "message": "Невірний chat_id!"})
+            await ws.close()
+            return ws
+
+        if self.allowed_chat_ids is not None and chat_id not in self.allowed_chat_ids:
+            logger.warning("Unauthorized poker WS chat_id=%s rejected", chat_id)
+            await ws.send_json({"type": "error", "message": "Доступ до цього чату заборонено!"})
             await ws.close()
             return ws
 
