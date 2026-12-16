@@ -17,11 +17,14 @@ Characters: LivLiv (livliv.ai)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import math
 import subprocess
+import sys
 import tempfile
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -257,6 +260,8 @@ def _render_circle_sync(
             str(MAX_CIRCLE_SECONDS),
             "-c:v",
             "libx264",
+            "-threads",
+            "2",
             "-preset",
             "ultrafast",
             "-crf",
@@ -320,6 +325,19 @@ def _render_circle_sync(
         return mp4_path.read_bytes(), max(1, int(round(duration)))
 
 
+@contextlib.asynccontextmanager
+async def _transcode_slot() -> AsyncIterator[None]:
+    """Acquire a shared CPU transcode slot from `bot.worker_limiter` when available."""
+    bot_mod = sys.modules.get("bot")
+    limiter = getattr(bot_mod, "worker_limiter", None)
+    acquire = getattr(limiter, "acquire_transcode", None)
+    if callable(acquire):
+        async with acquire():
+            yield
+        return
+    yield
+
+
 async def render_avatar_video_note(
     text: str,
     *,
@@ -331,11 +349,12 @@ async def render_avatar_video_note(
 ) -> tuple[bytes, int]:
     """Synthesize speech and render a 384x384 animated 2.5D LivLiv Telegram video note (MP4)."""
     mp3_bytes = await synthesize_speech_mp3(text, voice=voice, rate=rate, pitch=pitch)
-    return await asyncio.to_thread(
-        _render_circle_sync,
-        mp3_bytes,
-        avatar_id,
-        RENDER_FPS,
-        emotion,
-        text,
-    )
+    async with _transcode_slot():
+        return await asyncio.to_thread(
+            _render_circle_sync,
+            mp3_bytes,
+            avatar_id,
+            RENDER_FPS,
+            emotion,
+            text,
+        )

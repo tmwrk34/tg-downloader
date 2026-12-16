@@ -133,9 +133,27 @@ async def maybe_update_yt_dlp() -> bool:
 
     uv_bin = shutil.which("uv")
     if uv_bin:
-        cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp"]
+        cmd = [
+            uv_bin,
+            "pip",
+            "install",
+            "--python",
+            sys.executable,
+            "--upgrade",
+            "yt-dlp",
+            "yt-dlp-ejs",
+        ]
     else:
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", "yt-dlp"]
+        cmd = [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--quiet",
+            "yt-dlp",
+            "yt-dlp-ejs",
+        ]
 
     try:
         proc = await asyncio.create_subprocess_exec(

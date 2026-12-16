@@ -543,3 +543,26 @@ class LocalMem0Service:
             await asyncio.to_thread(self._sync_delete_all, agent_id=_format_chat_scope(chat_id))
         except Exception as exc:
             logger.debug("Mem0 clear_chat failed: %s", exc)
+
+    async def aclose(self) -> None:
+        """Cancel pending background extraction tasks and release embedded Qdrant file lock."""
+        pending = list(self._bg_tasks)
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._bg_tasks.clear()
+
+        with self._lock:
+            mem = self._memory
+            self._memory = None
+            if mem is not None:
+                vs = getattr(mem, "vector_store", None)
+                client = getattr(vs, "client", None)
+                close_fn = getattr(client, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception as exc:
+                        logger.debug("Qdrant client close warning: %s", exc)

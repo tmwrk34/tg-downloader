@@ -263,3 +263,68 @@ async def test_munito_executes_web_search_and_fetch_url_tools():
     )
     assert attached == [{"url": "https://i.redd.it/example.jpg", "caption": "Check this out"}]
     svc.close()
+
+
+def test_sqlite_wal_service_sets_busy_timeout():
+    from services.db_base import SQLiteWALService
+
+    svc = SQLiteWALService(":memory:")
+    try:
+        row = svc._conn.execute("PRAGMA busy_timeout;").fetchone()
+        assert row is not None and row[0] == 5000
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_mem0_aclose_cancels_tasks_and_closes_qdrant():
+    import asyncio
+    from types import SimpleNamespace
+
+    from services.mem0_memory import LocalMem0Service
+
+    closed = {"called": False}
+
+    def _close_qdrant():
+        closed["called"] = True
+
+    svc = LocalMem0Service(api_key="k", base_url="https://example.com", model="m", enabled=False)
+    svc._memory = SimpleNamespace(
+        vector_store=SimpleNamespace(client=SimpleNamespace(close=_close_qdrant))
+    )
+
+    async def _never_ends():
+        await asyncio.sleep(60)
+
+    task = asyncio.create_task(_never_ends())
+    svc._track_task(task)
+    await svc.aclose()
+
+    assert task.cancelled()
+    assert closed["called"] is True
+    assert svc._memory is None
+    assert not svc._bg_tasks
+
+
+@pytest.mark.asyncio
+async def test_nightly_ytdlp_updater_includes_ytdlp_ejs():
+    from utils.maintenance import maybe_update_yt_dlp
+
+    captured_cmd: list[str] = []
+
+    class _FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def _fake_exec(*cmd, **kwargs):
+        captured_cmd.extend(cmd)
+        return _FakeProc()
+
+    with patch("utils.maintenance.asyncio.create_subprocess_exec", side_effect=_fake_exec):
+        ok = await maybe_update_yt_dlp()
+
+    assert ok is True
+    assert "yt-dlp" in captured_cmd
+    assert "yt-dlp-ejs" in captured_cmd

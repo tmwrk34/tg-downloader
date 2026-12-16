@@ -125,6 +125,13 @@ class StyleProfilerService:
         yield self._session
 
     async def aclose(self) -> None:
+        pending = list(self._bg_tasks)
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._bg_tasks.clear()
         if self._session is not None and not self._session.closed:
             await self._session.close()
             self._session = None

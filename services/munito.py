@@ -188,13 +188,14 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         yield self._http_session
 
     async def aclose(self) -> None:
-        """Close pooled HTTP sessions owned by Munito, web_tools, sandbox_client, and style_profiler."""
+        """Close pooled HTTP sessions, background tasks, and embedded Qdrant storage."""
+        await self.mem0_service.aclose()
+        await self.style_profiler.aclose()
         if self._http_session is not None and not self._http_session.closed:
             await self._http_session.close()
             self._http_session = None
         await self.web_tools.aclose()
         await self.sandbox_client.aclose()
-        await self.style_profiler.aclose()
 
     async def remember_fact(
         self,
@@ -804,6 +805,12 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         expired = [m for m, (exp_ts, _) in self._model_cooldowns.items() if now_ts >= exp_ts]
         for m in expired:
             self._model_cooldowns.pop(m, None)
+        if self._announced_cooldowns:
+            self._announced_cooldowns = {
+                key for key in self._announced_cooldowns if key[2] == 0.0 or key[2] > now_ts
+            }
+            if len(self._announced_cooldowns) > 256:
+                self._announced_cooldowns.clear()
 
         if image_bytes and use_fallback and target_model not in VISION_CAPABLE_MODELS:
             all_candidates = [m for m in AVAILABLE_MODELS if m in VISION_CAPABLE_MODELS]

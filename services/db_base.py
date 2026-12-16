@@ -57,6 +57,7 @@ class SQLiteWALService:
 
     def _apply_wal_pragmas(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA busy_timeout=5000;")
             if not self._is_memory:
                 self._conn.execute("PRAGMA journal_mode=WAL;")
                 self._conn.execute("PRAGMA synchronous=NORMAL;")
