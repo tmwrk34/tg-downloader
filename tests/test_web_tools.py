@@ -256,8 +256,8 @@ async def test_search_and_download_audio_success_and_guards(tmp_path):
     with (
         patch.object(
             svc,
-            "_resolve_audio_url_sync",
-            return_value=("https://www.youtube.com/watch?v=dQw4w9WgXcQ", None),
+            "_resolve_audio_candidates_sync",
+            return_value=(["https://www.youtube.com/watch?v=dQw4w9WgXcQ"], None),
         ),
         patch(
             "downloader.core.MediaDownloaderCore.download",

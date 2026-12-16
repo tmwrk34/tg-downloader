@@ -567,11 +567,12 @@ class WebToolsService:
         return result
 
     @staticmethod
-    def _resolve_audio_url_sync(
+    def _resolve_audio_candidates_sync(
         query: str,
         max_duration_seconds: int = 900,
-    ) -> tuple[str | None, str | None]:
-        """Resolve a free-text song/ballad query into the best matching YouTube URL via yt-dlp."""
+        limit: int = 4,
+    ) -> tuple[list[str], str | None]:
+        """Resolve a free-text song/ballad query into ordered candidate YouTube + SoundCloud URLs."""
         import yt_dlp
 
         search_opts: dict[str, Any] = {
@@ -581,44 +582,61 @@ class WebToolsService:
             "skip_download": True,
             "socket_timeout": 20,
         }
-        with yt_dlp.YoutubeDL(search_opts) as ydl:
-            info = ydl.extract_info(f"ytsearch5:{query}", download=False)
-        entries = list((info or {}).get("entries") or [])
-        if not entries:
-            return None, f"No audio results found for '{query}'."
+        candidates: list[str] = []
+        seen: set[str] = set()
 
-        fallback_url: str | None = None
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            live_status = str(entry.get("live_status") or "").lower()
-            if entry.get("is_live") or live_status in {"is_live", "is_upcoming"}:
-                continue
-            url = str(entry.get("webpage_url") or entry.get("url") or "").strip()
-            if not url:
-                vid = str(entry.get("id") or "").strip()
-                if vid:
-                    url = f"https://www.youtube.com/watch?v={vid}"
-            elif not url.startswith(("http://", "https://")):
-                url = f"https://www.youtube.com/watch?v={url}"
-            if not url:
-                continue
+        def _collect(search_expr: str) -> None:
+            try:
+                with yt_dlp.YoutubeDL(search_opts) as ydl:
+                    info = ydl.extract_info(search_expr, download=False)
+            except Exception as exc:
+                logger.debug("yt-dlp search failed for %s: %s", search_expr, exc)
+                return
+            for entry in list((info or {}).get("entries") or []):
+                if not isinstance(entry, dict):
+                    continue
+                live_status = str(entry.get("live_status") or "").lower()
+                if entry.get("is_live") or live_status in {"is_live", "is_upcoming"}:
+                    continue
+                dur = entry.get("duration")
+                if isinstance(dur, (int, float)) and dur > max_duration_seconds:
+                    continue
+                url = str(entry.get("webpage_url") or entry.get("url") or "").strip()
+                if not url:
+                    vid = str(entry.get("id") or "").strip()
+                    if vid and search_expr.startswith("ytsearch"):
+                        url = f"https://www.youtube.com/watch?v={vid}"
+                elif not url.startswith(("http://", "https://")) and search_expr.startswith(
+                    "ytsearch"
+                ):
+                    url = f"https://www.youtube.com/watch?v={url}"
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                candidates.append(url)
+                if len(candidates) >= limit:
+                    return
 
-            dur = entry.get("duration")
-            if isinstance(dur, (int, float)) and dur > max_duration_seconds:
-                continue
-            if fallback_url is None:
-                fallback_url = url
-            # Prefer results with known reasonable duration
-            if isinstance(dur, (int, float)) and dur > 0:
-                return url, None
+        _collect(f"ytsearch5:{query}")
+        if len(candidates) < limit:
+            _collect(f"scsearch3:{query}")
 
-        if fallback_url:
-            return fallback_url, None
-        return (
-            None,
-            f"Only live streams or tracks longer than {max_duration_seconds // 60} min were found for '{query}'.",
+        if not candidates:
+            return [], f"No downloadable audio results found for '{query}'."
+        return candidates, None
+
+    @staticmethod
+    def _resolve_audio_url_sync(
+        query: str,
+        max_duration_seconds: int = 900,
+    ) -> tuple[str | None, str | None]:
+        """Backwards-compatible single-URL audio resolver."""
+        urls, err = WebToolsService._resolve_audio_candidates_sync(
+            query, max_duration_seconds=max_duration_seconds, limit=4
         )
+        if not urls:
+            return None, err
+        return urls[0], None
 
     async def search_and_download_audio(
         self,
@@ -631,20 +649,24 @@ class WebToolsService:
         """
         Find an audio track by search query (or direct URL), download it as MP3 with cover art,
         and return `(tool_output_dict, audio_attachment_dict | None)`.
+        Automatically tries fallback YouTube/SoundCloud candidates if the top result is restricted.
         """
         cleaned = (query or "").strip()
         if not cleaned:
             return {"error": "Audio search query or URL cannot be empty."}, None
 
+        candidate_urls: list[str] = []
         if cleaned.startswith(("http://", "https://")):
             ok, reason = await validate_public_url(cleaned)
             if not ok:
                 return {"error": f"Blocked audio URL: {reason}"}, None
-            target_url = cleaned
+            candidate_urls = [cleaned]
         else:
             try:
-                target_url, err = await asyncio.wait_for(
-                    asyncio.to_thread(self._resolve_audio_url_sync, cleaned, max_duration_seconds),
+                candidate_urls, err = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._resolve_audio_candidates_sync, cleaned, max_duration_seconds
+                    ),
                     timeout=30.0,
                 )
             except TimeoutError:
@@ -652,7 +674,7 @@ class WebToolsService:
             except Exception as exc:
                 logger.warning("Audio search failed for '%s': %s", cleaned, exc)
                 return {"error": f"Audio search failed: {exc}"}, None
-            if not target_url:
+            if not candidate_urls:
                 return {"error": err or f"No audio found for '{cleaned}'."}, None
 
         from downloader.core import MediaDownloaderCore
@@ -666,23 +688,36 @@ class WebToolsService:
         bot_mod = sys.modules.get("bot")
         limiter = getattr(bot_mod, "worker_limiter", None)
 
-        try:
-            if limiter is not None and "PYTEST_CURRENT_TEST" not in os.environ:
-                async with limiter.acquire_download(), limiter.acquire_transcode():
+        downloaded = None
+        target_url = candidate_urls[0]
+        last_error = "Audio download failed."
+
+        for idx, cand_url in enumerate(candidate_urls):
+            target_url = cand_url
+            try:
+                if limiter is not None and "PYTEST_CURRENT_TEST" not in os.environ:
+                    async with limiter.acquire_download(), limiter.acquire_transcode():
+                        downloaded = await asyncio.wait_for(
+                            core.download(cand_url, custom_opts=audio_opts),
+                            timeout=download_timeout,
+                        )
+                else:
                     downloaded = await asyncio.wait_for(
-                        core.download(target_url, custom_opts=audio_opts),
+                        core.download(cand_url, custom_opts=audio_opts),
                         timeout=download_timeout,
                     )
-            else:
-                downloaded = await asyncio.wait_for(
-                    core.download(target_url, custom_opts=audio_opts),
-                    timeout=download_timeout,
+                break
+            except TimeoutError:
+                last_error = "Audio download timed out."
+                logger.warning("Audio download timed out for candidate %d (%s)", idx + 1, cand_url)
+            except Exception as exc:
+                last_error = f"Audio download failed: {exc}"
+                logger.warning(
+                    "Audio download failed for candidate %d (%s): %s", idx + 1, cand_url, exc
                 )
-        except TimeoutError:
-            return {"error": "Audio download timed out.", "url": target_url}, None
-        except Exception as exc:
-            logger.warning("Audio download failed for %s: %s", target_url, exc)
-            return {"error": f"Audio download failed: {exc}", "url": target_url}, None
+
+        if downloaded is None:
+            return {"error": last_error, "url": target_url}, None
 
         async with downloaded:
             if not downloaded.filepath or not downloaded.filepath.is_file():

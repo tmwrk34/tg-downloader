@@ -648,7 +648,7 @@ async def chatter_message_listener(message: Message, active_bot: Bot | None = No
             )
 
 
-@ai_router.message(Command("logs", "лог", "логи"))
+@ai_router.message(Command("logs", "log", "лог", "логи"))
 async def logs_command_handler(message: Message, command: CommandObject) -> None:
     """Admin command to inspect, download, or clear per-chat trace logs."""
     user_id = message.from_user.id if message.from_user else 0
