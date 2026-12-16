@@ -9,7 +9,9 @@ the intro has silence or dialogue.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +21,23 @@ from typing import Any
 from shazamio import Shazam
 
 logger = logging.getLogger(__name__)
+
+_TS_MMSS_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+_TS_SEC_RE = re.compile(r"^(\d+(?:\.\d+)?)s?$", re.IGNORECASE)
+
+
+def parse_timestamp_arg(raw: str) -> float | None:
+    """Parse '0:20', '1:05', '15', or '15s' into seconds; returns None if not a timestamp."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    m = _TS_MMSS_RE.match(text)
+    if m:
+        return int(m.group(1)) * 60.0 + int(m.group(2))
+    m2 = _TS_SEC_RE.match(text)
+    if m2:
+        return float(m2.group(1))
+    return None
 
 
 def _slice_audio_clip_sync(
@@ -188,3 +207,68 @@ async def identify_track_from_bytes(
     except Exception as exc:
         logger.warning("Shazam recognition failed: %s", exc)
         return {"matched": False, "error": f"Shazam recognition error: {exc}"}
+
+
+async def search_tracks_by_query(
+    query: str,
+    limit: int = 5,
+) -> dict[str, Any]:
+    """Search for music tracks by title, artist, or lyrics via Shazam / iTunes index."""
+    cleaned = (query or "").strip()
+    if not cleaned:
+        return {"matched": False, "error": "Search query cannot be empty."}
+
+    cap = max(1, min(int(limit or 5), 10))
+    shazam = Shazam()
+    try:
+        raw_tracks = await shazam.search_tracks_via_itunes(cleaned, limit=cap)
+        tracks: list[dict[str, Any]] = []
+        for item in raw_tracks or []:
+            parsed = _parse_shazam_response({"track": item})
+            if parsed:
+                tracks.append(parsed)
+        if not tracks:
+            return {
+                "matched": False,
+                "query": cleaned,
+                "message": f"No Shazam tracks found for '{cleaned}'.",
+            }
+        return {
+            "matched": True,
+            "query": cleaned,
+            "result_count": len(tracks),
+            "tracks": tracks,
+        }
+    except Exception as exc:
+        logger.warning("Shazam text search failed for '%s': %s", cleaned, exc)
+        return {"matched": False, "query": cleaned, "error": f"Shazam search error: {exc}"}
+
+
+def format_shazam_track_html(track: dict[str, Any]) -> str:
+    """Format a recognized or searched Shazam track dict into a clean Telegram HTML card."""
+    title = html.escape(str(track.get("title") or "Unknown Track"))
+    artist = html.escape(str(track.get("artist") or "Unknown Artist"))
+    lines = [f"🎵 <b>{artist} — {title}</b>"]
+
+    meta_parts: list[str] = []
+    if track.get("album"):
+        meta_parts.append(f"💿 {html.escape(str(track['album']))}")
+    if track.get("year"):
+        meta_parts.append(f"📅 {html.escape(str(track['year']))}")
+    if track.get("genre"):
+        meta_parts.append(f"🏷 {html.escape(str(track['genre']))}")
+    if meta_parts:
+        lines.append(" • ".join(meta_parts))
+
+    if track.get("matched_at_seconds"):
+        lines.append(f"⏱ Розпізнано з {track['matched_at_seconds']} с")
+
+    if track.get("shazam_url"):
+        url = html.escape(str(track["shazam_url"]))
+        lines.append(f'🔗 <a href="{url}">Відкрити в Shazam</a>')
+
+    if track.get("lyrics_snippet"):
+        snippet = html.escape(str(track["lyrics_snippet"]))
+        lines.append(f"\n<i>«{snippet}»</i>")
+
+    return "\n".join(lines)

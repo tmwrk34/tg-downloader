@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import datetime
 import io
 import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from aiogram.filters import CommandObject
+from aiogram.types import Chat, Message, User
 from PIL import Image
 
+from handlers.ai import shazam_command_handler
 from services.munito import AI_TOOLS, MunitoAIService
-from services.shazam import _parse_shazam_response, identify_track_from_bytes
+from services.shazam import (
+    _parse_shazam_response,
+    format_shazam_track_html,
+    identify_track_from_bytes,
+    parse_timestamp_arg,
+    search_tracks_by_query,
+)
 from utils.telegram_media import _stitch_frames_grid
 
 
@@ -134,3 +144,67 @@ def test_stitch_frames_grid_supports_9_and_12_timestamped_frames():
     with Image.open(io.BytesIO(grid_12)) as im12:
         # 4x3 layout -> width ~= 4*200 + 5*4 = 820
         assert im12.width >= 800
+
+
+def test_parse_timestamp_arg_and_format_html():
+    assert parse_timestamp_arg("0:20") == 20.0
+    assert parse_timestamp_arg("1:05") == 65.0
+    assert parse_timestamp_arg("15") == 15.0
+    assert parse_timestamp_arg("12.5s") == 12.5
+    assert parse_timestamp_arg("Darude Sandstorm") is None
+
+    card = format_shazam_track_html(
+        {
+            "title": "Nightcall",
+            "artist": "Kavinsky",
+            "album": "OutRun",
+            "year": "2010",
+            "genre": "Electronic",
+            "shazam_url": "https://www.shazam.com/track/999",
+        }
+    )
+    assert "Kavinsky — Nightcall" in card
+    assert "OutRun" in card
+    assert "https://www.shazam.com/track/999" in card
+
+
+@pytest.mark.asyncio
+async def test_search_tracks_by_query_and_shazam_command():
+    fake_shazam = AsyncMock()
+    fake_shazam.search_tracks_via_itunes = AsyncMock(
+        return_value=[
+            {
+                "title": "Nightcall",
+                "subtitle": "Kavinsky",
+                "url": "https://www.shazam.com/track/999",
+            }
+        ]
+    )
+    with patch("services.shazam.Shazam", return_value=fake_shazam):
+        res = await search_tracks_by_query("Kavinsky Nightcall", limit=3)
+
+    assert res["matched"] is True
+    assert res["result_count"] == 1
+    assert res["tracks"][0]["title"] == "Nightcall"
+
+    # Test `/shazam Kavinsky Nightcall` Telegram command handler
+    fake_bot = AsyncMock()
+    msg = Message(
+        message_id=10,
+        date=datetime.datetime.now(datetime.UTC),
+        chat=Chat(id=-1001, type="supergroup", title="Test"),
+        from_user=User(id=1, is_bot=False, first_name="Illya"),
+        text="/shazam Kavinsky Nightcall",
+    ).as_(fake_bot)
+
+    with (
+        patch("handlers.ai.search_tracks_by_query", new=AsyncMock(return_value=res)),
+        patch("handlers.ai.safe_reply", new=AsyncMock()) as mock_reply,
+    ):
+        await shazam_command_handler(
+            msg, CommandObject(prefix="/", command="shazam", args="Kavinsky Nightcall")
+        )
+        assert mock_reply.await_count == 1
+        sent_html = mock_reply.await_args[0][1]
+        assert "Kavinsky — Nightcall" in sent_html
+        assert mock_reply.await_args[1].get("reply_markup") is not None

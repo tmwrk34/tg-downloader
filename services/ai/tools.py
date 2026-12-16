@@ -9,7 +9,7 @@ from typing import Any
 
 from services.avatar_renderer import DEFAULT_AVATAR_ID, render_avatar_video_note
 from services.dice import DiceParser
-from services.shazam import identify_track_from_bytes
+from services.shazam import identify_track_from_bytes, search_tracks_by_query
 from services.tts import DEFAULT_TTS_VOICE, synthesize_voice_ogg
 
 
@@ -410,10 +410,13 @@ async def execute_tool_calls(
                     tool_output = {"error": f"Video note rendering failed: {exc}"}
 
         elif func_name == "identify_music":
-            if not input_audio_bytes:
+            text_query = str(args.get("query") or "").strip()
+            if text_query:
+                tool_output = await search_tracks_by_query(text_query, limit=5)
+            elif not input_audio_bytes:
                 tool_output = {
                     "matched": False,
-                    "error": "No audio track was attached or extracted from this message/reply.",
+                    "error": "No audio track attached and no search 'query' provided.",
                 }
             else:
                 raw_off = args.get("start_offset_sec", 0.0)

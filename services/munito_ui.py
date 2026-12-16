@@ -418,16 +418,22 @@ AI_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "identify_music",
             "description": (
-                "Shazam-like music recognition on the audio track extracted from the tagged/replied video, video note, audio file, or voice message. "
-                "Returns the recognized song title, artist, album, year, genre, Shazam link, and cover art URL. "
-                "Use whenever a user asks what song/track/music is playing in a video, voice, or audio."
+                "Shazam music recognition & lookup tool. "
+                "Supports TWO modes: "
+                "(1) Audio recognition (omit `query`): recognizes a song playing in the tagged/replied video, video note, audio file, or voice message. "
+                "(2) Text search (pass `query`): searches Shazam by song title, artist, or lyrics. "
+                "Returns song title, artist, album, year, genre, Shazam link, and cover art URL."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional text search query (song title, artist, or lyrics). Omit to Shazam the attached video/audio/voice.",
+                    },
                     "start_offset_sec": {
                         "type": "number",
-                        "description": "Optional start time in seconds to sample from (default 0; useful if the user asks about music at a specific timestamp like 0:20).",
+                        "description": "Optional start time in seconds to sample from when recognizing attached video/audio (default 0).",
                     },
                 },
             },
