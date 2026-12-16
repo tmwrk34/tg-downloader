@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import aiohttp
@@ -433,6 +435,19 @@ def extract_audio_track_sync(
     return None
 
 
+@contextlib.asynccontextmanager
+async def _transcode_slot() -> AsyncIterator[None]:
+    """Acquire a shared CPU transcode slot from `bot.worker_limiter` when available."""
+    bot_mod = sys.modules.get("bot")
+    limiter = getattr(bot_mod, "worker_limiter", None)
+    acquire = getattr(limiter, "acquire_transcode", None)
+    if callable(acquire):
+        async with acquire():
+            yield
+        return
+    yield
+
+
 async def extract_message_media_multi(
     active_bot: Bot,
     target: Message,
@@ -494,9 +509,10 @@ async def extract_message_media_multi(
     if file_size <= MAX_VISION_VIDEO_BYTES:
         raw_bytes = await download_telegram_file_id(active_bot, media_obj.file_id)
         if raw_bytes:
-            chunks = await asyncio.to_thread(extract_video_storyboards_sync, raw_bytes)
-            if has_potential_audio:
-                audio_bytes = await asyncio.to_thread(extract_audio_track_sync, raw_bytes)
+            async with _transcode_slot():
+                chunks = await asyncio.to_thread(extract_video_storyboards_sync, raw_bytes)
+                if has_potential_audio:
+                    audio_bytes = await asyncio.to_thread(extract_audio_track_sync, raw_bytes)
             if chunks:
                 n_chunks = len(chunks)
                 note = (

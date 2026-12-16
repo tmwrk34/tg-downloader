@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
 import time
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -152,6 +154,8 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         self._stats_cache: dict[int, AIChatStats] = {}
         self._model_cooldowns: dict[str, tuple[float, str]] = {}
         self._announced_cooldowns: set[tuple[int, str, float]] = set()
+        self._http_session: aiohttp.ClientSession | None = None
+        self._force_pool_in_tests: bool = False
 
     @property
     def model(self) -> str:
@@ -165,10 +169,32 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         self._config_cache.clear()
         self._stats_cache.clear()
 
+    @contextlib.asynccontextmanager
+    async def _client_session(
+        self, timeout: aiohttp.ClientTimeout
+    ) -> AsyncIterator[aiohttp.ClientSession]:
+        """Reuse a pooled aiohttp ClientSession in production; stay per-call in pytest for mock compatibility."""
+        if "PYTEST_CURRENT_TEST" in os.environ and not self._force_pool_in_tests:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                yield session
+            return
+        if self._http_session is None or self._http_session.closed:
+            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
+            default_timeout = aiohttp.ClientTimeout(total=180.0, connect=15.0)
+            self._http_session = aiohttp.ClientSession(
+                connector=connector,
+                timeout=default_timeout,
+            )
+        yield self._http_session
+
     async def aclose(self) -> None:
-        """Close pooled HTTP sessions owned by web_tools and sandbox_client."""
+        """Close pooled HTTP sessions owned by Munito, web_tools, sandbox_client, and style_profiler."""
+        if self._http_session is not None and not self._http_session.closed:
+            await self._http_session.close()
+            self._http_session = None
         await self.web_tools.aclose()
         await self.sandbox_client.aclose()
+        await self.style_profiler.aclose()
 
     async def remember_fact(
         self,
@@ -469,8 +495,10 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                 }
                 url = f"{self.base_url}/chat/completions"
                 timeout = aiohttp.ClientTimeout(total=45.0)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(url, json=payload, headers=headers) as resp:
+                async with self._client_session(timeout) as session:
+                    async with session.post(
+                        url, json=payload, headers=headers, timeout=timeout
+                    ) as resp:
                         if resp.status >= 400:
                             return
                         data = await resp.json()
@@ -537,8 +565,8 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
 
         timeout = aiohttp.ClientTimeout(total=45.0, connect=15.0)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, data=form, headers=headers) as resp:
+            async with self._client_session(timeout) as session:
+                async with session.post(url, data=form, headers=headers, timeout=timeout) as resp:
                     if resp.status >= 400:
                         err_txt = (await resp.text())[:200]
                         logger.warning("Munito STT HTTP %d: %s", resp.status, err_txt)
@@ -807,7 +835,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         original_model = target_model
         fallback_reason: str | None = None
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with self._client_session(timeout) as session:
             data: dict[str, Any] | None = None
             p_tok = c_tok = t_tok = 0
             last_unavail_err: _ModelUnavailableError | None = None

@@ -302,3 +302,74 @@ async def test_munito_transcribe_audio_and_multi_image_vision():
     img_blocks = [b for b in user_msg if b.get("type") == "image_url"]
     assert len(img_blocks) == 3
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_munito_pooled_session_reuse_and_aclose():
+    import aiohttp
+
+    svc = MunitoAIService(api_key="test-key", db_path=":memory:")
+    svc._force_pool_in_tests = True
+    try:
+        timeout = aiohttp.ClientTimeout(total=10.0)
+        async with svc._client_session(timeout) as s1:
+            async with svc._client_session(timeout) as s2:
+                assert s1 is s2
+                assert not s1.closed
+        await svc.aclose()
+        assert svc._http_session is None
+        assert s1.closed
+    finally:
+        svc.close()
+
+
+@pytest.mark.asyncio
+async def test_extract_message_media_multi_throttles_ffmpeg_via_worker_limiter():
+    import contextlib
+    from types import SimpleNamespace
+
+    from utils.telegram_media import extract_message_media_multi
+
+    acquired = {"count": 0}
+
+    class _FakeLimiter:
+        @contextlib.asynccontextmanager
+        async def acquire_transcode(self):
+            acquired["count"] += 1
+            yield 1
+
+    fake_video = SimpleNamespace(file_id="vid_123", file_size=2048, thumbnail=None)
+    fake_msg = SimpleNamespace(
+        photo=None,
+        audio=None,
+        voice=None,
+        animation=None,
+        video=fake_video,
+        video_note=None,
+    )
+
+    with (
+        patch("bot.worker_limiter", _FakeLimiter()),
+        patch(
+            "utils.telegram_media.download_telegram_file_id",
+            new=AsyncMock(return_value=b"fake_mp4_bytes"),
+        ),
+        patch(
+            "utils.telegram_media.extract_video_storyboards_sync",
+            return_value=[b"\xff\xd8grid1"],
+        ),
+        patch(
+            "utils.telegram_media.extract_audio_track_sync",
+            return_value=b"fake_mp3",
+        ),
+    ):
+        chunks, note, audio, audio_name = await extract_message_media_multi(
+            SimpleNamespace(),  # type: ignore[arg-type]
+            fake_msg,  # type: ignore[arg-type]
+        )
+
+    assert acquired["count"] == 1
+    assert chunks == [b"\xff\xd8grid1"]
+    assert audio == b"fake_mp3"
+    assert audio_name == "video_audio.mp3"
+    assert note is not None and "storyboard" in note

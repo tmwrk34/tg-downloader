@@ -14,12 +14,15 @@ Persisted in the existing SQLite `ai.db` (`ai_chat_style_profiles` table).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -104,7 +107,27 @@ class StyleProfilerService:
         self._buffers: dict[int, list[str]] = {}
         self._in_progress: set[int] = set()
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._session: aiohttp.ClientSession | None = None
         self._init_table()
+
+    @contextlib.asynccontextmanager
+    async def _client_session(
+        self, timeout: aiohttp.ClientTimeout
+    ) -> AsyncIterator[aiohttp.ClientSession]:
+        """Reuse a pooled aiohttp ClientSession in production; stay per-call in pytest for mock compatibility."""
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                yield session
+            return
+        if self._session is None or self._session.closed:
+            connector = aiohttp.TCPConnector(limit=8, ttl_dns_cache=300)
+            self._session = aiohttp.ClientSession(connector=connector)
+        yield self._session
+
+    async def aclose(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+            self._session = None
 
     def _init_table(self) -> None:
         with self._lock:
@@ -295,8 +318,8 @@ class StyleProfilerService:
         url = f"{self.base_url}/chat/completions"
         timeout = aiohttp.ClientTimeout(total=45.0)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=payload, headers=headers) as resp:
+        async with self._client_session(timeout) as session:
+            async with session.post(url, json=payload, headers=headers, timeout=timeout) as resp:
                 if resp.status >= 400:
                     logger.debug("Style profiler HTTP %d", resp.status)
                     return None

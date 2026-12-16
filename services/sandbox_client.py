@@ -45,7 +45,8 @@ class PythonSandboxClient:
                 yield session
             return
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            connector = aiohttp.TCPConnector(limit=8, ttl_dns_cache=300)
+            self._session = aiohttp.ClientSession(connector=connector)
         yield self._session
 
     async def aclose(self) -> None:
@@ -82,6 +83,7 @@ class PythonSandboxClient:
                     endpoint,
                     json=req_payload,
                     headers={"Content-Type": "application/json"},
+                    timeout=client_timeout,
                 ) as resp:
                     if resp.status != 200:
                         body = (await resp.text())[:300]
@@ -143,6 +145,7 @@ class PythonSandboxClient:
                     endpoint,
                     json={"session_id": session_id},
                     headers={"Content-Type": "application/json"},
+                    timeout=client_timeout,
                 ) as resp:
                     if resp.status != 200:
                         return {"ok": False, "error": f"Sandbox reset HTTP {resp.status}"}
@@ -172,6 +175,7 @@ class PythonSandboxClient:
                     endpoint,
                     json=payload,
                     headers={"Content-Type": "application/json"},
+                    timeout=client_timeout,
                 ) as resp:
                     if resp.status != 200:
                         return None
@@ -188,7 +192,7 @@ class PythonSandboxClient:
         client_timeout = aiohttp.ClientTimeout(total=10.0)
         try:
             async with self._client_session(client_timeout) as session:
-                async with session.get(endpoint) as resp:
+                async with session.get(endpoint, timeout=client_timeout) as resp:
                     if resp.status != 200:
                         return {"ok": False, "error": f"Sculta spec HTTP {resp.status}"}
                     return await resp.json(content_type=None)
@@ -237,6 +241,7 @@ class PythonSandboxClient:
                     endpoint,
                     json=payload,
                     headers={"Content-Type": "application/json"},
+                    timeout=client_timeout,
                 ) as resp:
                     if resp.status != 200:
                         body = (await resp.text())[:300]

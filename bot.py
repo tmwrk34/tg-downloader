@@ -192,6 +192,7 @@ async def main() -> None:
             pass
         await munito_service.aclose()
         await games_web_server.stop()
+        chat_logger.close()
 
 
 if __name__ == "__main__":

@@ -229,7 +229,8 @@ class WebToolsService:
                 yield session
             return
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
+            self._session = aiohttp.ClientSession(connector=connector)
         yield self._session
 
     async def aclose(self) -> None:
@@ -517,8 +518,8 @@ class WebToolsService:
             "User-Agent": "BardTavernaBot/1.0",
         }
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(jina_url, headers=headers) as resp:
+            async with self._client_session(timeout) as session:
+                async with session.get(jina_url, headers=headers, timeout=timeout) as resp:
                     if resp.status >= 400:
                         return None, f"Jina Reader HTTP {resp.status}", []
                     text = await resp.text()
