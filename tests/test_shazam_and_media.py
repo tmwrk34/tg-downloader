@@ -19,7 +19,7 @@ from services.shazam import (
     parse_timestamp_arg,
     search_tracks_by_query,
 )
-from utils.telegram_media import _stitch_frames_grid
+from utils.telegram_media import _compute_video_chunk_plan, _stitch_frames_grid
 
 
 def test_ai_tools_includes_identify_music():
@@ -222,3 +222,83 @@ async def test_search_tracks_by_query_and_shazam_command():
         assert "Kavinsky — Nightcall" in kwargs["caption"]
         assert kwargs["title"] == "Nightcall"
         assert kwargs["performer"] == "Kavinsky"
+
+
+def test_compute_video_chunk_plan_scales_with_duration():
+    assert _compute_video_chunk_plan(10.0) == (1, 9)
+    assert _compute_video_chunk_plan(25.0) == (2, 9)
+    assert _compute_video_chunk_plan(60.0) == (3, 9)
+    assert _compute_video_chunk_plan(150.0) == (4, 9)
+
+
+@pytest.mark.asyncio
+async def test_munito_transcribe_audio_and_multi_image_vision():
+    svc = MunitoAIService(api_key="test-key", db_path=":memory:")
+
+    class _MockSTTResp:
+        status = 200
+
+        async def json(self, content_type=None):
+            return {"text": "Привет, это тест транскрипции видео"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _MockSTTSession:
+        def post(self, *args, **kwargs):
+            return _MockSTTResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    with patch("services.munito.aiohttp.ClientSession", return_value=_MockSTTSession()):
+        transcript = await svc.transcribe_audio(b"fake_mp3_bytes", filename="video_audio.mp3")
+    assert transcript == "Привет, это тест транскрипции видео"
+
+    # Verify extra_images sends multiple image_url blocks in Vision payload
+    captured_payloads: list[dict] = []
+
+    class _MockChatResp:
+        status = 200
+
+        async def json(self, content_type=None):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "Вижу оба чанка!"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            }
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _MockChatSession:
+        def post(self, url, **kwargs):
+            captured_payloads.append(kwargs.get("json") or {})
+            return _MockChatResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    with patch("aiohttp.ClientSession", return_value=_MockChatSession()):
+        reply = await svc.generate_reply(
+            prompt="Что в видео?",
+            image_bytes=b"\xff\xd8chunk1",
+            extra_images=[b"\xff\xd8chunk2", b"\xff\xd8chunk3"],
+        )
+
+    assert reply == "Вижу оба чанка!"
+    user_msg = captured_payloads[0]["messages"][-1]["content"]
+    img_blocks = [b for b in user_msg if b.get("type") == "image_url"]
+    assert len(img_blocks) == 3
+    svc.close()

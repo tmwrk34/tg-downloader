@@ -508,12 +508,55 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         except RuntimeError:
             pass
 
+    async def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        filename: str = "audio.mp3",
+        *,
+        language: str | None = None,
+        model: str = "google/gemma-4-12b",
+    ) -> str | None:
+        """
+        Transcribe speech from audio/video/voice bytes using Munito's OpenAI-compatible
+        `/audio/transcriptions` endpoint (`google/gemma-4-12b` on `flex` tier).
+        """
+        if not self.is_configured or not audio_bytes:
+            return None
+        url = f"{self.base_url}/audio/transcriptions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "munito-service-tier": "flex",
+        }
+        form = aiohttp.FormData()
+        ctype = "audio/ogg" if filename.lower().endswith(".ogg") else "audio/mpeg"
+        form.add_field("file", audio_bytes, filename=filename, content_type=ctype)
+        form.add_field("model", model)
+        form.add_field("response_format", "json")
+        if language:
+            form.add_field("language", language)
+
+        timeout = aiohttp.ClientTimeout(total=45.0, connect=15.0)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(url, data=form, headers=headers) as resp:
+                    if resp.status >= 400:
+                        err_txt = (await resp.text())[:200]
+                        logger.warning("Munito STT HTTP %d: %s", resp.status, err_txt)
+                        return None
+                    data = await resp.json(content_type=None)
+                    text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+                    return text or None
+        except Exception as exc:
+            logger.warning("Munito STT transcription failed: %s", exc)
+            return None
+
     async def generate_reply(
         self,
         prompt: str,
         context_text: str | None = None,
         image_bytes: bytes | None = None,
         image_mime: str = "image/jpeg",
+        extra_images: list[bytes] | None = None,
         model: str | None = None,
         chat_id: int | None = None,
         user_id: int | None = None,
@@ -626,6 +669,21 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                     f"e.g. Image.open('{staged_name}').]"
                 )
 
+        # Auto-transcribe speech from attached video/voice/audio via Munito STT
+        if audio_bytes and "PYTEST_CURRENT_TEST" not in os.environ:
+            transcript = await self.transcribe_audio(
+                audio_bytes,
+                filename=audio_filename or "audio.mp3",
+            )
+            if transcript:
+                user_display_prompt += f"\n\n[Audio speech transcript]:\n{transcript[:3000]}"
+                if self.chat_logger and chat_id is not None:
+                    self.chat_logger.log_event(
+                        chat_id,
+                        "STT",
+                        f"transcribed {len(transcript)} chars: {transcript[:120]!r}",
+                    )
+
         # Stage extracted audio into sandbox workspace so run_python can inspect it too
         if audio_bytes and chat_id is not None and "PYTEST_CURRENT_TEST" not in os.environ:
             staged_audio = await self.sandbox_client.upload_file(
@@ -643,8 +701,14 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         if user_display_prompt:
             user_content.append({"type": "text", "text": user_display_prompt})
 
+        all_vision_images: list[bytes] = []
         if image_bytes:
-            b64_image = base64.b64encode(image_bytes).decode("ascii")
+            all_vision_images.append(image_bytes)
+        if extra_images:
+            all_vision_images.extend(img for img in extra_images[:3] if img)
+
+        for img_raw in all_vision_images:
+            b64_image = base64.b64encode(img_raw).decode("ascii")
             user_content.append(
                 {
                     "type": "image_url",

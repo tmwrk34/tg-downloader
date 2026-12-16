@@ -39,7 +39,7 @@ from services.shazam import (
 from services.worker import set_message_reaction
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
-from utils.telegram_media import extract_message_media
+from utils.telegram_media import extract_message_media, extract_message_media_multi
 from utils.typing import keep_typing
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
         return
 
     context_text: str | None = None
-    image_bytes: bytes | None = None
+    image_chunks: list[bytes] = []
     media_note: str | None = None
     audio_bytes: bytes | None = None
     audio_filename: str | None = None
@@ -88,17 +88,20 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     # Check if this message is a reply to another message (photo, GIF, video, video_note, audio, voice, or text)
     if message.reply_to_message:
         replied = message.reply_to_message
-        image_bytes, media_note, audio_bytes, audio_filename = await extract_message_media(
+        image_chunks, media_note, audio_bytes, audio_filename = await extract_message_media_multi(
             active_bot, replied
         )
         if isinstance(replied.caption, str) and replied.caption:
             context_text = replied.caption
         elif isinstance(replied.text, str) and replied.text:
             context_text = replied.text
-    if image_bytes is None and audio_bytes is None:
-        image_bytes, media_note, audio_bytes, audio_filename = await extract_message_media(
+    if not image_chunks and audio_bytes is None:
+        image_chunks, media_note, audio_bytes, audio_filename = await extract_message_media_multi(
             active_bot, message
         )
+
+    image_bytes: bytes | None = image_chunks[0] if image_chunks else None
+    extra_images: list[bytes] = image_chunks[1:] if len(image_chunks) > 1 else []
 
     if media_note:
         context_text = f"{media_note}\n{context_text}".strip() if context_text else media_note
@@ -138,6 +141,7 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 context_text=context_text,
                 image_bytes=image_bytes,
                 image_mime=image_mime,
+                extra_images=extra_images or None,
                 chat_id=chat_id,
                 user_id=user_id,
                 user_name=user_name,
@@ -882,6 +886,55 @@ async def shazam_command_handler(message: Message, command: CommandObject) -> No
         await _send_shazam_audio_track(message, raw_args, caption_html)
 
 
+@ai_router.message(Command("stt", "transcribe", "текст", "розшифруй"))
+async def stt_command_handler(message: Message) -> None:
+    """Transcribe speech from a replied/attached voice, video note, video, or audio file via Munito STT."""
+    if not bot.munito_service.is_configured:
+        await safe_reply(message, "⚠️ Munito AI is not configured (missing MUNITO_API_KEY).")
+        return
+
+    active_bot = message.bot
+    chat_id = message.chat.id
+    audio_bytes: bytes | None = None
+    audio_fname: str | None = None
+    if active_bot:
+        if message.reply_to_message:
+            _, _, audio_bytes, audio_fname = await extract_message_media(
+                active_bot, message.reply_to_message
+            )
+        if audio_bytes is None:
+            _, _, audio_bytes, audio_fname = await extract_message_media(active_bot, message)
+
+    if not audio_bytes:
+        await safe_reply(
+            message,
+            "🎙 Відповіси командою <code>/stt</code> (або <code>/текст</code>) на голосове, кружечок, відео чи аудіо.",
+            parse_mode="HTML",
+        )
+        return
+
+    cm = (
+        keep_typing(active_bot, chat_id, action="typing")
+        if active_bot
+        else contextlib.nullcontext()
+    )
+    async with cm:
+        transcript = await bot.munito_service.transcribe_audio(
+            audio_bytes,
+            filename=audio_fname or "audio.mp3",
+        )
+
+    if not transcript:
+        await safe_reply(message, "❌ Не вдалося розпізнати мовлення в цьому аудіо.")
+        return
+
+    await safe_reply(
+        message,
+        f"🎙 <b>Розшифровка:</b>\n{html.escape(transcript[:3800])}",
+        parse_mode="HTML",
+    )
+
+
 __all__ = [
     "ai_callback_handler",
     "ai_command_handler",
@@ -890,6 +943,7 @@ __all__ = [
     "memory_command_handler",
     "prompt_command_handler",
     "shazam_command_handler",
+    "stt_command_handler",
     "voice_callback_handler",
     "voice_command_handler",
 ]
