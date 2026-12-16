@@ -400,6 +400,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         attached_audio: list[dict[str, Any]] | None = None,
         attached_voices: list[dict[str, Any]] | None = None,
         attached_video_notes: list[dict[str, Any]] | None = None,
+        input_audio_bytes: bytes | None = None,
     ) -> None:
         await execute_tool_calls(
             service=self,
@@ -413,6 +414,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
             attached_audio=attached_audio,
             attached_voices=attached_voices,
             attached_video_notes=attached_video_notes,
+            input_audio_bytes=input_audio_bytes,
         )
 
     def _schedule_visual_memory_capture(
@@ -521,6 +523,8 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
         attached_audio: list[dict[str, Any]] | None = None,
         attached_voices: list[dict[str, Any]] | None = None,
         attached_video_notes: list[dict[str, Any]] | None = None,
+        audio_bytes: bytes | None = None,
+        audio_filename: str | None = None,
         allow_fallback: bool | None = None,
     ) -> str:
         """
@@ -620,6 +624,19 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                     f"\n\n[Sandbox file ready: '{staged_name}' is saved in your persistent "
                     f"sandbox workspace — you can open it directly in run_python with Pillow/numpy, "
                     f"e.g. Image.open('{staged_name}').]"
+                )
+
+        # Stage extracted audio into sandbox workspace so run_python can inspect it too
+        if audio_bytes and chat_id is not None and "PYTEST_CURRENT_TEST" not in os.environ:
+            staged_audio = await self.sandbox_client.upload_file(
+                session_id=f"chat_{chat_id}",
+                filename=audio_filename or "input_audio.mp3",
+                raw_bytes=audio_bytes,
+            )
+            if staged_audio:
+                user_display_prompt += (
+                    f"\n\n[Audio ready: '{staged_audio}' is available for `identify_music` (Shazam) "
+                    f"and in your sandbox workspace.]"
                 )
 
         user_content: list[dict[str, Any]] = []
@@ -882,6 +899,7 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
                     attached_audio=attached_audio,
                     attached_voices=attached_voices,
                     attached_video_notes=attached_video_notes,
+                    input_audio_bytes=audio_bytes,
                 )
                 if is_stalled:
                     messages.append(

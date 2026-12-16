@@ -12,11 +12,12 @@ from pathlib import Path
 import aiohttp
 from aiogram import Bot
 from aiogram.types import Message, PhotoSize
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 logger = logging.getLogger(__name__)
 
 MAX_VISION_VIDEO_BYTES = 25 * 1024 * 1024
+MAX_VISION_AUDIO_BYTES = 20 * 1024 * 1024
 
 
 def select_optimal_photo(photos: list[PhotoSize]) -> PhotoSize:
@@ -154,8 +155,18 @@ async def download_telegram_file_to_path(
     return False
 
 
-def _stitch_frames_grid(frames: list[Image.Image], tile_width: int = 440) -> bytes | None:
-    """Stitch 1-6 PIL frames into a clean chronological JPEG storyboard grid."""
+def _format_timestamp(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    return f"{mins}:{secs:02d}"
+
+
+def _stitch_frames_grid(
+    frames: list[Image.Image],
+    tile_width: int = 400,
+    timestamps: list[float] | None = None,
+) -> bytes | None:
+    """Stitch 1-12 PIL frames into a clean chronological JPEG storyboard grid with optional timestamps."""
     if not frames:
         return None
     if len(frames) == 1:
@@ -165,17 +176,24 @@ def _stitch_frames_grid(frames: list[Image.Image], tile_width: int = 440) -> byt
         img.save(buf, format="JPEG", quality=85)
         return buf.getvalue()
 
-    cols = 2 if len(frames) <= 4 else 3
-    rows = (len(frames) + cols - 1) // cols
+    n = len(frames)
+    if n <= 4:
+        cols = 2
+    elif n <= 9:
+        cols = 3
+    else:
+        cols = 4
+    rows = (n + cols - 1) // cols
 
     # Normalize all tiles to the same aspect ratio based on first frame
     w0, h0 = frames[0].size
-    tile_h = max(120, min(640, int(tile_width * (h0 / max(w0, 1)))))
+    tile_h = max(120, min(520, int(tile_width * (h0 / max(w0, 1)))))
     pad = 4
     grid_w = cols * tile_width + (cols + 1) * pad
     grid_h = rows * tile_h + (rows + 1) * pad
 
     canvas = Image.new("RGB", (grid_w, grid_h), color=(18, 18, 18))
+    draw = ImageDraw.Draw(canvas)
     for idx, frame in enumerate(frames):
         r = idx // cols
         c = idx % cols
@@ -184,14 +202,25 @@ def _stitch_frames_grid(frames: list[Image.Image], tile_width: int = 440) -> byt
             (tile_width, tile_h),
             method=Image.Resampling.LANCZOS,
         )
-        canvas.paste(fitted, (pad + c * (tile_width + pad), pad + r * (tile_h + pad)))
+        x0 = pad + c * (tile_width + pad)
+        y0 = pad + r * (tile_h + pad)
+        canvas.paste(fitted, (x0, y0))
+
+        # Overlay frame number / timestamp badge in top-left corner for Vision clarity
+        if timestamps and idx < len(timestamps):
+            label = f"#{idx + 1} {_format_timestamp(timestamps[idx])}"
+        else:
+            label = f"#{idx + 1}"
+        badge_w = 10 + len(label) * 7
+        draw.rectangle([x0 + 4, y0 + 4, x0 + 4 + badge_w, y0 + 22], fill=(0, 0, 0))
+        draw.text((x0 + 8, y0 + 7), label, fill=(255, 255, 255))
 
     buf = io.BytesIO()
     canvas.save(buf, format="JPEG", quality=85)
     return buf.getvalue()
 
 
-def _extract_pil_animation_frames(media_bytes: bytes, max_frames: int = 6) -> list[Image.Image]:
+def _extract_pil_animation_frames(media_bytes: bytes, max_frames: int = 9) -> list[Image.Image]:
     """Fallback frame extractor using Pillow for animated GIF/WebP files."""
     frames: list[Image.Image] = []
     try:
@@ -213,11 +242,12 @@ def _extract_pil_animation_frames(media_bytes: bytes, max_frames: int = 6) -> li
 def extract_video_storyboard_sync(
     media_bytes: bytes,
     *,
-    max_frames: int = 6,
-    tile_width: int = 440,
+    max_frames: int = 12,
+    tile_width: int = 400,
 ) -> bytes | None:
     """
-    Extract evenly-spaced chronological keyframes from a video/GIF into a single JPEG grid.
+    Extract evenly-spaced chronological keyframes (9-12 frames with timestamp badges)
+    from a video/GIF into a single high-detail JPEG storyboard grid.
     Uses ffmpeg when available, with a pure-Pillow fallback for animated GIF/WebP.
     """
     if not media_bytes:
@@ -226,7 +256,7 @@ def extract_video_storyboard_sync(
     ffmpeg_bin = shutil.which("ffmpeg")
     ffprobe_bin = shutil.which("ffprobe")
     if not ffmpeg_bin:
-        pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=max_frames)
+        pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=min(max_frames, 9))
         return _stitch_frames_grid(pil_frames, tile_width=tile_width)
 
     work_dir = Path(tempfile.mkdtemp(prefix="vstory_"))
@@ -257,8 +287,8 @@ def extract_video_storyboard_sync(
             except Exception:
                 duration = 0.0
 
-        target_frames = 4 if (0 < duration <= 6.0) else max_frames
-        if duration > 0.5:
+        target_frames = 9 if (0 < duration <= 12.0) else max_frames
+        if duration > 0.4:
             fps = max(0.05, target_frames / duration)
             vf = f"fps={fps:.4f},scale={tile_width}:-2"
         else:
@@ -280,7 +310,7 @@ def extract_video_storyboard_sync(
                 out_pattern,
             ],
             capture_output=True,
-            timeout=20,
+            timeout=25,
         )
 
         frame_paths = sorted(work_dir.glob("frame_*.jpg"))
@@ -289,68 +319,175 @@ def extract_video_storyboard_sync(
             for fp in frame_paths[:max_frames]:
                 with Image.open(fp) as im:
                     pil_frames.append(im.convert("RGB").copy())
-            return _stitch_frames_grid(pil_frames, tile_width=tile_width)
+            timestamps: list[float] | None = None
+            if duration > 0.4 and len(pil_frames) > 1:
+                step = duration / len(pil_frames)
+                timestamps = [i * step for i in range(len(pil_frames))]
+            return _stitch_frames_grid(pil_frames, tile_width=tile_width, timestamps=timestamps)
     except Exception as exc:
         logger.debug("ffmpeg storyboard extraction failed: %s", exc)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
     # Fallback to Pillow for GIF/WebP if ffmpeg failed
-    pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=max_frames)
+    pil_frames = _extract_pil_animation_frames(media_bytes, max_frames=min(max_frames, 9))
     return _stitch_frames_grid(pil_frames, tile_width=tile_width)
 
 
-async def extract_message_visual_media(
+def extract_audio_track_sync(
+    media_bytes: bytes,
+    *,
+    max_duration: int = 45,
+) -> bytes | None:
+    """
+    Extract an MP3 audio track (up to `max_duration` seconds) from video/audio/voice bytes
+    using ffmpeg. Returns None if the media has no audio stream.
+    """
+    if not media_bytes:
+        return None
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None
+
+    work_dir = Path(tempfile.mkdtemp(prefix="vaudio_"))
+    in_path = work_dir / "input.media"
+    out_path = work_dir / "audio.mp3"
+    try:
+        in_path.write_bytes(media_bytes)
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(in_path),
+                "-t",
+                str(max_duration),
+                "-vn",
+                "-acodec",
+                "libmp3lame",
+                "-ar",
+                "44100",
+                "-b:a",
+                "128k",
+                str(out_path),
+            ],
+            capture_output=True,
+            timeout=20,
+        )
+        if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 1024:
+            return out_path.read_bytes()
+    except Exception as exc:
+        logger.debug("ffmpeg audio extraction failed: %s", exc)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    return None
+
+
+async def extract_message_media(
     active_bot: Bot,
     target: Message,
-) -> tuple[bytes | None, str | None]:
+) -> tuple[bytes | None, str | None, bytes | None, str | None]:
     """
-    Extract vision-ready JPEG bytes and an optional media description note from a Telegram Message.
-    Supports photos, GIFs (animations), videos, and video notes (round videos).
+    Unified media extractor for Vision + Audio/Shazam.
+    Returns `(image_bytes, media_note, audio_bytes, audio_filename)` downloading the
+    underlying Telegram file at most once.
+    Supports photos, GIFs, videos, video notes (circles), audio files, and voice messages.
     """
     if isinstance(target.photo, list) and target.photo:
         optimal = select_optimal_photo(target.photo)
         data = await download_telegram_photo(active_bot, optimal)
-        return data, None
+        return data, None, None, None
 
+    # Audio / Voice messages (audio-only)
+    audio_obj = None
+    audio_fname = "input_audio.mp3"
+    audio_note = ""
+    if isinstance(getattr(target.audio, "file_id", None), str):
+        audio_obj = target.audio
+        orig_name = getattr(audio_obj, "file_name", None)
+        audio_fname = orig_name if isinstance(orig_name, str) and orig_name else "input_audio.mp3"
+        audio_note = "[Attached audio file — call `identify_music` to Shazam/identify the song]"
+    elif isinstance(getattr(target.voice, "file_id", None), str):
+        audio_obj = target.voice
+        audio_fname = "input_voice.ogg"
+        audio_note = (
+            "[Attached voice message — call `identify_music` to Shazam any music playing in it]"
+        )
+
+    if audio_obj is not None:
+        raw_size = getattr(audio_obj, "file_size", None)
+        file_size = raw_size if isinstance(raw_size, int) else 0
+        if file_size <= MAX_VISION_AUDIO_BYTES:
+            raw_bytes = await download_telegram_file_id(active_bot, audio_obj.file_id)
+            if raw_bytes:
+                return None, audio_note, raw_bytes, audio_fname
+        return None, None, None, None
+
+    # Video / GIF / Video Note (visual storyboard + extracted audio track)
     media_obj = None
     media_label = ""
+    has_potential_audio = False
     if isinstance(getattr(target.animation, "file_id", None), str):
         media_obj = target.animation
         media_label = (
-            "[Attached GIF animation — storyboard of chronological frames "
+            "[Attached GIF animation — 9-12 chronological timestamped frames "
             "arranged left-to-right, top-to-bottom]"
         )
     elif isinstance(getattr(target.video, "file_id", None), str):
         media_obj = target.video
+        has_potential_audio = True
         media_label = (
-            "[Attached video — storyboard of chronological frames "
+            "[Attached video — 9-12 chronological timestamped frames "
             "arranged left-to-right, top-to-bottom]"
         )
     elif isinstance(getattr(target.video_note, "file_id", None), str):
         media_obj = target.video_note
+        has_potential_audio = True
         media_label = (
-            "[Attached round video note — storyboard of chronological frames "
+            "[Attached round video note — 9-12 chronological timestamped frames "
             "arranged left-to-right, top-to-bottom]"
         )
 
     if media_obj is None:
-        return None, None
+        return None, None, None, None
 
     raw_size = getattr(media_obj, "file_size", None)
     file_size = raw_size if isinstance(raw_size, int) else 0
+    storyboard: bytes | None = None
+    audio_bytes: bytes | None = None
     if file_size <= MAX_VISION_VIDEO_BYTES:
         raw_bytes = await download_telegram_file_id(active_bot, media_obj.file_id)
         if raw_bytes:
             storyboard = await asyncio.to_thread(extract_video_storyboard_sync, raw_bytes)
+            if has_potential_audio:
+                audio_bytes = await asyncio.to_thread(extract_audio_track_sync, raw_bytes)
             if storyboard:
-                return storyboard, media_label
+                note = media_label
+                if audio_bytes:
+                    note += " + audio track extracted (use `identify_music` to Shazam songs in this video)"
+                return storyboard, note, audio_bytes, ("video_audio.mp3" if audio_bytes else None)
+            if audio_bytes:
+                return (
+                    None,
+                    "[Audio track extracted from video — use `identify_music` to Shazam songs]",
+                    audio_bytes,
+                    "video_audio.mp3",
+                )
 
     # Fallback to Telegram's built-in thumbnail if video is huge or frame extraction failed
     thumb = getattr(media_obj, "thumbnail", None)
     if isinstance(getattr(thumb, "file_id", None), str):
         thumb_bytes = await download_telegram_file_id(active_bot, thumb.file_id)
         if thumb_bytes:
-            return thumb_bytes, "[Attached video/GIF thumbnail preview]"
+            return thumb_bytes, "[Attached video/GIF thumbnail preview]", None, None
 
-    return None, None
+    return None, None, None, None
+
+
+async def extract_message_visual_media(
+    active_bot: Bot,
+    target: Message,
+) -> tuple[bytes | None, str | None]:
+    """Backwards-compatible helper returning only `(image_bytes, media_note)`."""
+    img, note, _, _ = await extract_message_media(active_bot, target)
+    return img, note

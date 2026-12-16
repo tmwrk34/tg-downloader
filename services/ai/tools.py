@@ -9,6 +9,7 @@ from typing import Any
 
 from services.avatar_renderer import DEFAULT_AVATAR_ID, render_avatar_video_note
 from services.dice import DiceParser
+from services.shazam import identify_track_from_bytes
 from services.tts import DEFAULT_TTS_VOICE, synthesize_voice_ogg
 
 
@@ -24,6 +25,7 @@ async def execute_tool_calls(
     attached_audio: list[dict[str, Any]] | None = None,
     attached_voices: list[dict[str, Any]] | None = None,
     attached_video_notes: list[dict[str, Any]] | None = None,
+    input_audio_bytes: bytes | None = None,
 ) -> None:
     """Evaluate requested tool calls and append JSON tool responses to `messages`."""
     target_chat_id = chat_id if chat_id is not None else 0
@@ -406,6 +408,23 @@ async def execute_tool_calls(
                     }
                 except Exception as exc:
                     tool_output = {"error": f"Video note rendering failed: {exc}"}
+
+        elif func_name == "identify_music":
+            if not input_audio_bytes:
+                tool_output = {
+                    "matched": False,
+                    "error": "No audio track was attached or extracted from this message/reply.",
+                }
+            else:
+                raw_off = args.get("start_offset_sec", 0.0)
+                try:
+                    offset_sec = max(0.0, float(raw_off))
+                except (TypeError, ValueError):
+                    offset_sec = 0.0
+                tool_output = await identify_track_from_bytes(
+                    input_audio_bytes,
+                    start_offset_sec=offset_sec,
+                )
         else:
             continue
 

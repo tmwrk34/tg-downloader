@@ -413,6 +413,26 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "identify_music",
+            "description": (
+                "Shazam-like music recognition on the audio track extracted from the tagged/replied video, video note, audio file, or voice message. "
+                "Returns the recognized song title, artist, album, year, genre, Shazam link, and cover art URL. "
+                "Use whenever a user asks what song/track/music is playing in a video, voice, or audio."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_offset_sec": {
+                        "type": "number",
+                        "description": "Optional start time in seconds to sample from (default 0; useful if the user asks about music at a specific timestamp like 0:20).",
+                    },
+                },
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"

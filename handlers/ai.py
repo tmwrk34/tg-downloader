@@ -27,7 +27,7 @@ from services.munito import (
 from services.worker import set_message_reaction
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
-from utils.telegram_media import extract_message_visual_media
+from utils.telegram_media import extract_message_media
 from utils.typing import keep_typing
 
 logger = logging.getLogger(__name__)
@@ -70,25 +70,31 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
     context_text: str | None = None
     image_bytes: bytes | None = None
     media_note: str | None = None
+    audio_bytes: bytes | None = None
+    audio_filename: str | None = None
 
-    # Check if this message is a reply to another message (photo, GIF, video, video_note, or text)
+    # Check if this message is a reply to another message (photo, GIF, video, video_note, audio, voice, or text)
     if message.reply_to_message:
         replied = message.reply_to_message
-        image_bytes, media_note = await extract_message_visual_media(active_bot, replied)
+        image_bytes, media_note, audio_bytes, audio_filename = await extract_message_media(
+            active_bot, replied
+        )
         if isinstance(replied.caption, str) and replied.caption:
             context_text = replied.caption
         elif isinstance(replied.text, str) and replied.text:
             context_text = replied.text
-    if image_bytes is None:
-        image_bytes, media_note = await extract_message_visual_media(active_bot, message)
+    if image_bytes is None and audio_bytes is None:
+        image_bytes, media_note, audio_bytes, audio_filename = await extract_message_media(
+            active_bot, message
+        )
 
     if media_note:
         context_text = f"{media_note}\n{context_text}".strip() if context_text else media_note
 
-    if not prompt and not context_text and not image_bytes:
+    if not prompt and not context_text and not image_bytes and not audio_bytes:
         await safe_reply(
             message,
-            "Hello! I am connected to an AI model. Ask me a question or tag me in reply to a message or photo.",
+            "Hello! I am connected to an AI model. Ask me a question or tag me in reply to a message, photo, video, or audio.",
         )
         return
 
@@ -128,6 +134,8 @@ async def _handle_ai_mention(message: Message, prompt: str, active_bot: Bot) -> 
                 attached_audio=attached_audio,
                 attached_voices=attached_voices,
                 attached_video_notes=attached_video_notes,
+                audio_bytes=audio_bytes,
+                audio_filename=audio_filename,
             )
     except Exception as e:
         logger.exception("Munito AI generation failed")
