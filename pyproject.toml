@@ -18,6 +18,7 @@ dependencies = [
     "shazamio>=0.9.0",
     "trafilatura>=2.4.0",
     "yt-dlp>=2026.10.21",
+    "yt-dlp-ejs>=0.9.0",
 ]
 
 [dependency-groups]

@@ -191,7 +191,8 @@ class MediaDownloaderCore:
             "socket_timeout": 30,
             "concurrent_fragment_downloads": 2,
             "postprocessor_args": {"ffmpeg": ["-threads", "2"]},
-            "js_runtimes": {"node": {}},
+            "js_runtimes": {"deno": {}, "node": {}},
+            "remote_components": ["ejs:github"],
         }
         # Isolate Instagram session cookies so they are never sent to YouTube/TikTok/other hosts
         url_low = (url or "").lower()

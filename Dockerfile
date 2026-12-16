@@ -2,17 +2,17 @@
 # Use official Python 3.13 slim image
 FROM python:3.13-slim-bookworm
 
-# Install system dependencies including ffmpeg for media transcoding, nodejs for yt-dlp JS runtime, and tzdata for chat timezones
+# Install system dependencies including ffmpeg for media transcoding and tzdata for chat timezones
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ca-certificates \
     curl \
-    nodejs \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# Install pinned uv release from official binary
+# Install pinned uv release and Deno JS runtime (required by yt-dlp-ejs for YouTube n-challenge solving)
 COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /uvx /bin/
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 # Create non-root user and runtime directories early so they stay cached
 RUN useradd -m -u 1000 appuser && \
