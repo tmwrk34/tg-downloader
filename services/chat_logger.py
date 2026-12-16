@@ -24,7 +24,7 @@ from aiogram import Bot
 logger = logging.getLogger(__name__)
 
 DEFAULT_LOG_DIR = Path("data/logs")
-MAX_LOG_BYTES = 5 * 1024 * 1024
+DEFAULT_MAX_TOTAL_MB = 100
 BACKUP_COUNT = 3
 ALERT_COOLDOWN_SECONDS = 10.0
 
@@ -47,11 +47,17 @@ class ChatLoggerService:
         log_dir: str | Path | None = None,
         tracked_chat_ids: set[int] | None = None,
         alert_chat_id: int | None = None,
+        max_total_mb: int = DEFAULT_MAX_TOTAL_MB,
     ) -> None:
         self._disabled = log_dir is None and "PYTEST_CURRENT_TEST" in os.environ
         self.log_dir = Path(log_dir) if log_dir is not None else DEFAULT_LOG_DIR
         self.tracked_chat_ids: set[int] | None = set(tracked_chat_ids) if tracked_chat_ids else None
         self.alert_chat_id = alert_chat_id
+        self.max_total_mb = max(1, int(max_total_mb or DEFAULT_MAX_TOTAL_MB))
+        # Total cap = active file + BACKUP_COUNT rotated backups -> divide evenly
+        self.max_bytes_per_file = max(
+            256 * 1024, (self.max_total_mb * 1024 * 1024) // (BACKUP_COUNT + 1)
+        )
 
         self._lock = threading.RLock()
         self._handlers: dict[int, RotatingFileHandler] = {}
@@ -86,7 +92,7 @@ class ChatLoggerService:
                 path = self.get_log_file_path(chat_id)
                 handler = RotatingFileHandler(
                     filename=str(path),
-                    maxBytes=MAX_LOG_BYTES,
+                    maxBytes=self.max_bytes_per_file,
                     backupCount=BACKUP_COUNT,
                     encoding="utf-8",
                 )

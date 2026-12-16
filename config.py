@@ -27,6 +27,7 @@ class AppConfig:
     webapp_public_url: str | None = None
     log_chat_ids: set[int] | None = None
     alert_chat_id: int | None = None
+    chat_log_max_mb: int = 100
 
     @property
     def max_payload_bytes(self) -> int:
@@ -153,6 +154,8 @@ def load_config() -> AppConfig:
         except ValueError as err:
             raise ValueError(f"Invalid integer for ALERT_CHAT_ID: '{raw_alert_chat_id}'") from err
 
+    chat_log_max_mb = _parse_positive_int("CHAT_LOG_MAX_MB", 100)
+
     return AppConfig(
         bot_token=token.strip(),
         allowed_chat_ids=all_ids,
@@ -173,4 +176,5 @@ def load_config() -> AppConfig:
         webapp_public_url=webapp_public_url,
         log_chat_ids=log_chat_ids,
         alert_chat_id=alert_chat_id,
+        chat_log_max_mb=chat_log_max_mb,
     )

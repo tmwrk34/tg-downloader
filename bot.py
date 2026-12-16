@@ -49,6 +49,7 @@ chatter_service = ChatterService()
 chat_logger = ChatLoggerService(
     tracked_chat_ids=config.log_chat_ids,
     alert_chat_id=config.alert_chat_id,
+    max_total_mb=config.chat_log_max_mb,
 )
 munito_service = MunitoAIService(
     api_key=config.munito_api_key,
