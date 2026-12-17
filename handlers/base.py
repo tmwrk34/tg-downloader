@@ -97,7 +97,7 @@ async def cmd_start(
         allowed = getattr(cfg, "allowed_chat_ids", set()) if cfg else set()
         public_url = getattr(cfg, "webapp_public_url", None) if cfg else None
         if target_chat_id and (not allowed or target_chat_id in allowed) and public_url:
-            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=6&chat_id={target_chat_id}"
+            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=7&chat_id={target_chat_id}"
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [

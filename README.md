@@ -19,11 +19,12 @@ flowchart TD
 
     subgraph Compose["Docker Compose Stack"]
         subgraph Bot["tg-downloader (Python 3.13, appuser 1000)"]
+            DI["AppContainer (container.py)"]
             MW["WhitelistMiddleware\n(Chat Whitelist + Poker DM Deeplink)"]
-            RTR["aiogram 3 Routers\n(base, ai*, downloader*, games, dice, quote, chatter)"]
-            SVC["Domain Services\nMunito AI • Memory/Mem0 • Downloader • TTS/LivLiv\nSubscriptions • Shazam • Quotes • Poker Engine"]
-            WEB["GamesWebServer (aiohttp :8080)\nREST + WebSockets + Static Mini App"]
-            MW --> RTR --> SVC
+            RTR["aiogram 3 Routers\n(base, ai*, logs, shazam, stt, downloader*,\nsubscriptions, cookies, games, dice, quote, chatter)"]
+            SVC["Domain Service Packages\nservices/{ai, memory, media, voice, quotes, games}"]
+            WEB["GamesWebServer (aiohttp :8080)\nREST + WebSockets + Modular Poker Mini App"]
+            DI --> MW --> RTR --> SVC
             WEB --> SVC
         end
 
@@ -147,7 +148,8 @@ flowchart TD
 
 ```text
 tg-downloader/
-├── bot.py                  # Entry point: services, middleware, routers, polling
+├── bot.py                  # Entry point: AppContainer bootstrap, routers, polling
+├── container.py            # Typed AppContainer DI wiring & build_container()
 ├── config.py               # Typed environment config & validation
 ├── docker-compose.yml      # 4 services: bot, telegram-bot-api, searxng, python-sandbox
 ├── Dockerfile              # BuildKit-cached bot image (Python 3.13, uv, ffmpeg, nodejs)
@@ -155,13 +157,20 @@ tg-downloader/
 ├── prompts/                # Factory system_prompt.txt
 ├── searxng/                # Local SearXNG settings.yml (JSON enabled, safesearch=0)
 ├── sandbox/                # Hardened offline Python 3.13 + Rust Sculta 3D microservice
-├── handlers/               # aiogram 3 routers (ai, ai_memory, ai_prompt, ai_voice,
-│                           # downloader, dice, quote, chatter, games, base)
-├── downloader/             # yt-dlp core + platform modules (tiktok, instagram, youtube, pinterest)
-├── services/               # ai/{client,storage,tools}, munito, tts, avatar_renderer, livliv_rig,
-│                           # mem0_memory, memory, style_profiler, web_tools, sandbox_client,
-│                           # cache, worker, dice, chatter, quote_generator, games
-├── webapp/poker/           # Texas Hold'em Telegram Mini-App frontend
+├── handlers/               # Focused aiogram 3 routers (base, quote, dice, games, chatter,
+│                           # subscriptions, cookies, downloader_extras, downloader,
+│                           # ai_memory, ai_prompt, ai_voice, logs, shazam, stt, ai)
+├── downloader/             # yt-dlp core + platforms/ (tiktok, instagram, youtube, pinterest,
+│                           # social, reddit, music, video_hosts, generic)
+├── services/               # Domain-grouped packages:
+│                           #   ai/{client,schemas,storage,tools} • munito_ui, web_tools, sandbox_client
+│                           #   memory/{models,embedder,dossiers,manager,mem0,style_profiler}
+│                           #   media/{cache,worker,dl_extras,subscriptions,shazam}
+│                           #   voice/{tts,avatar_renderer,livliv_rig}
+│                           #   quotes/{generator,wax_seal}
+│                           #   games/{poker,server}, dice, chatter
+├── webapp/poker/           # Texas Hold'em Telegram Mini-App (index.html, style.css,
+│                           # app.js + ES modules js/{i18n,fx,timer,raise}.js)
 ├── filters/ middlewares/ utils/
 └── tests/                  # pytest async test suite (339+ tests)
 ```

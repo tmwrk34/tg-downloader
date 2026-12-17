@@ -71,7 +71,7 @@ def _build_poker_keyboard(
     #    which open the Mini App right over the group chat without going to DM.
     # 3. Fallback without BotFather short_name: deep-link to DM `/start poker_<id>`.
     if public_url and (is_private or chat_id > 0):
-        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=6&chat_id={chat_id}"
+        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=7&chat_id={chat_id}"
         rows.append(
             [InlineKeyboardButton(text="🃏 Открыть стол", web_app=WebAppInfo(url=webapp_url))]
         )
