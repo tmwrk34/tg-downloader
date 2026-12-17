@@ -24,7 +24,7 @@ from utils.responses import safe_reply
 logger = logging.getLogger(__name__)
 
 games_router = Router(name="games")
-WEBAPP_ASSET_VERSION = "10"
+WEBAPP_ASSET_VERSION = "11"
 
 
 def _get_webapp_public_url() -> str | None:
@@ -72,11 +72,17 @@ def _build_casino_keyboard(
         "hub": ("🎰 Открыть Казино Таверны", "🎰 Открыть казино в боте"),
         "poker": ("🃏 Открыть покер", "🃏 Открыть покер в боте"),
         "roulette": ("🎡 Открыть рулетку", "🎡 Открыть рулетку в боте"),
+        "blackjack": ("🂡 Открыть Блекджек 21", "🂡 Открыть Блекджек в боте"),
+        "mines": ("💣 Открыть Мины 5×5", "💣 Открыть Мины в боте"),
     }
     direct_label, dm_label = labels.get(mode, labels["hub"])
-    start_prefix = {"hub": "casino_", "poker": "poker_", "roulette": "roulette_"}.get(
-        mode, "casino_"
-    )
+    start_prefix = {
+        "hub": "casino_",
+        "poker": "poker_",
+        "roulette": "roulette_",
+        "blackjack": "blackjack_",
+        "mines": "mines_",
+    }.get(mode, "casino_")
     startapp_param = f"{mode}_chat_{chat_id}" if mode != "hub" else f"chat_{chat_id}"
 
     if public_url and (is_private or chat_id > 0):
@@ -118,7 +124,9 @@ async def games_hub_handler(message: Message, bot: Bot) -> None:
         "Общий кошелёк кредитов, ежедневный пейдей (пополнение до 1000 🪙, если баланс ниже) "
         "и рейтинг игроков!\n\n"
         "• 🃏 <b>Техасский Холдем:</b> общий и отдельные столы (<code>/poker</code>)\n"
-        "• 🎡 <b>Европейская Рулетка:</b> 0–36, сплит, стрит, каре, дюжины (<code>/roulette</code>)\n"
+        "• 🎡 <b>Европейская Рулетка:</b> 0–36, общий стол с дилером (<code>/roulette</code>)\n"
+        "• 🂡 <b>Блекджек 21:</b> против дилера, 3:2 и удвоение (<code>/blackjack</code>)\n"
+        "• 💣 <b>Мины 5×5:</b> алмазы и растущий множитель (<code>/mines</code>)\n"
         "• 🎲 <b>Тавернные кости:</b> броски в чате (<code>/roll 2d20</code>)"
     )
     await safe_reply(message, text, reply_markup=kb, parse_mode="HTML")
@@ -134,7 +142,37 @@ async def roulette_handler(message: Message, bot: Bot) -> None:
     await safe_reply(
         message,
         "🎡 <b>Европейская рулетка (0–36)</b>\n"
-        "Прямые 35:1, сплит 17:1, стрит 11:1, каре 8:1, дюжины и внешние ставки:",
+        "Прямые 35:1, сплит 17:1, стрит 11:1, каре 8:1, дюжины и общий стол с дилером:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("blackjack", "bj", "21", "блекджек"))
+async def blackjack_handler(message: Message, bot: Bot) -> None:
+    """Launch Blackjack (21) Mini App directly."""
+    chat_id = message.chat.id
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="blackjack", is_private=is_private)
+    await safe_reply(
+        message,
+        "🂡 <b>Блекджек 21</b>\nКлассика против дилера · 3:2 за Blackjack, Hit / Stand / Double:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("mines", "мины", "сапер"))
+async def mines_handler(message: Message, bot: Bot) -> None:
+    """Launch Mines (5x5) Mini App directly."""
+    chat_id = message.chat.id
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="mines", is_private=is_private)
+    await safe_reply(
+        message,
+        "💣 <b>Мины 5×5</b>\nОткрывай алмазы 💎, расти множитель и забирай выигрыш в любой момент:",
         reply_markup=kb,
         parse_mode="HTML",
     )

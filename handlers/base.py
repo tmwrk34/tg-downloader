@@ -89,7 +89,13 @@ async def cmd_start(
     start_arg = (command.args or "").strip() if command else ""
     deeplink_mode: str | None = None
     target_chat_id = 0
-    for prefix, mode_name in (("poker_", "poker"), ("casino_", "hub"), ("roulette_", "roulette")):
+    for prefix, mode_name in (
+        ("poker_", "poker"),
+        ("casino_", "hub"),
+        ("roulette_", "roulette"),
+        ("blackjack_", "blackjack"),
+        ("mines_", "mines"),
+    ):
         if start_arg.startswith(prefix):
             deeplink_mode = mode_name
             try:
@@ -105,16 +111,20 @@ async def cmd_start(
         if (not allowed or target_chat_id in allowed) and public_url:
             webapp_url = (
                 f"{public_url.rstrip('/')}/poker/index.html"
-                f"?v=10&mode={deeplink_mode}&chat_id={target_chat_id}"
+                f"?v=11&mode={deeplink_mode}&chat_id={target_chat_id}"
             )
             btn_label = {
                 "poker": "🃏 Открыть покер",
                 "roulette": "🎡 Открыть рулетку",
+                "blackjack": "🂡 Открыть Блекджек 21",
+                "mines": "💣 Открыть Мины 5×5",
                 "hub": "🎰 Открыть Казино Таверны",
             }[deeplink_mode]
             prompt_html = {
                 "poker": "🃏 <b>Покерные комнаты готовы!</b>\nНажми кнопку ниже, чтобы выбрать стол или создать отдельный:",
                 "roulette": "🎡 <b>Европейская рулетка готова!</b>\nНажми кнопку ниже, чтобы сделать ставки:",
+                "blackjack": "🂡 <b>Стол Блекджека (21) готов!</b>\nНажми кнопку ниже, чтобы сыграть против дилера:",
+                "mines": "💣 <b>Поле Мины 5×5 готово!</b>\nНажми кнопку ниже, чтобы испытать удачу:",
                 "hub": "🎰 <b>Казино Таверны открыто!</b>\nНажми кнопку ниже, чтобы выбрать игру и посмотреть рейтинг:",
             }[deeplink_mode]
             kb = InlineKeyboardMarkup(

@@ -235,3 +235,67 @@ def test_multiplayer_roulette_solo_spin_and_all_ready():
         assert ok_r2 is True and spin2 is True
     finally:
         room.close()
+
+
+def test_blackjack_engine_rules_and_payouts():
+    from services.games.blackjack import BlackjackSession, hand_value
+
+    assert hand_value(["A♠", "K♦"]) == (21, True)
+    assert hand_value(["A♠", "9♦", "5♣"]) == (15, False)
+
+    # Natural Blackjack pays 3:2 (2.5x return)
+    sess = BlackjackSession(
+        user_id=1,
+        chat_id=-10,
+        bet=100,
+        # draw() pops from the end: p1, p2, d1, d2 (pad >=15 so shoe doesn't auto-reshuffle)
+        shoe=["2♣"] * 15 + ["9♥", "8♦", "K♠", "A♠"],
+    )
+    sess.deal_initial()
+    assert sess.status == "blackjack"
+    assert sess.payout == 250
+
+    # Double down doubles bet, draws 1 card, and stands
+    sess2 = BlackjackSession(
+        user_id=1,
+        chat_id=-10,
+        bet=50,
+        # p1=6, p2=5, d1=10, d2=7 (dealer stands at 17), double draw=10 -> player 21 wins!
+        shoe=["2♣"] * 15 + ["10♣", "7♦", "10♠", "5♥", "6♠"],
+    )
+    sess2.deal_initial()
+    assert sess2.status == "playing"
+    sess2.double_down()
+    assert sess2.bet == 100
+    assert sess2.status == "win"
+    assert sess2.payout == 200
+
+
+def test_mines_engine_reveal_cashout_and_boom():
+    from services.games.mines import MinesSession, compute_mines_multiplier
+
+    assert compute_mines_multiplier(3, 1) > 1.0
+    assert compute_mines_multiplier(3, 3) > compute_mines_multiplier(3, 1)
+
+    sess = MinesSession.create(
+        user_id=1, chat_id=-10, bet=100, mines_count=3, forced_mines={0, 1, 2}
+    )
+    ok1, res1 = sess.reveal(5)
+    assert ok1 is True and res1 == "safe"
+    ok2, res2 = sess.reveal(10)
+    assert ok2 is True and res2 == "safe"
+    assert sess.current_cashout_amount > 100
+
+    ok_cash, _ = sess.cashout()
+    assert ok_cash is True
+    assert sess.status == "cashed_out"
+    assert sess.payout == sess.current_cashout_amount
+
+    # Hitting a mine explodes and pays 0
+    sess_boom = MinesSession.create(
+        user_id=1, chat_id=-10, bet=100, mines_count=3, forced_mines={0, 1, 2}
+    )
+    ok_b, res_b = sess_boom.reveal(1)
+    assert ok_b is True and res_b == "boom"
+    assert sess_boom.status == "exploded"
+    assert sess_boom.payout == 0

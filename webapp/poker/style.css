@@ -2461,3 +2461,282 @@ html, body {
 
 .rl-tr-item.pos { color: #86efac; background: rgba(22, 163, 74, 0.2); }
 .rl-tr-item.neg { color: #fda4af; background: rgba(225, 29, 72, 0.2); }
+
+
+/* =========================================================================
+   v11 NEW MODES: BLACKJACK (21) & MINES (5x5)
+   ========================================================================= */
+
+.mode-blackjack {
+    background: linear-gradient(155deg, #1d2d52 0%, #0e1526 100%);
+    border-color: rgba(96, 165, 250, 0.35);
+}
+
+.mode-mines {
+    background: linear-gradient(155deg, #3c2614 0%, #17110c 100%);
+    border-color: rgba(245, 158, 11, 0.35);
+}
+
+/* Blackjack Arena */
+.bj-arena {
+    flex: 1;
+    padding: 12px 14px;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.bj-felt {
+    flex: 1;
+    background: radial-gradient(ellipse at 50% 45%, #165b3c 0%, #092c1c 80%);
+    border: 3px solid #3c281b;
+    box-shadow:
+        inset 0 0 0 1.5px rgba(226, 184, 87, 0.38),
+        inset 0 0 36px rgba(0, 0, 0, 0.55);
+    border-radius: 26px;
+    padding: 18px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.bj-zone {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.bj-zone-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.bj-zone-label {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: rgba(244, 245, 247, 0.72);
+}
+
+.bj-score-pill {
+    font-size: 13px;
+    font-weight: 800;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(226, 184, 87, 0.45);
+    color: var(--gold);
+    font-variant-numeric: tabular-nums;
+}
+
+.bj-cards-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-height: 76px;
+}
+
+.bj-card-in {
+    animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bj-result-banner {
+    font-size: 14px;
+    font-weight: 800;
+    text-align: center;
+    padding: 9px 16px;
+    border-radius: 12px;
+    animation: popIn 0.25s ease;
+}
+
+.bj-result-banner.win {
+    background: rgba(22, 163, 74, 0.28);
+    border: 1px solid rgba(34, 197, 94, 0.6);
+    color: #86efac;
+}
+
+.bj-result-banner.push {
+    background: rgba(245, 158, 11, 0.24);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    color: #fde68a;
+}
+
+.bj-result-banner.lose {
+    background: rgba(225, 29, 72, 0.25);
+    border: 1px solid rgba(225, 29, 72, 0.55);
+    color: #fda4af;
+}
+
+.bj-dock {
+    padding: 10px 14px 14px;
+    gap: 10px;
+}
+
+.bj-play-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+}
+
+.bj-bet-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* Mines 5x5 Grid */
+.mines-body {
+    gap: 12px;
+    align-items: center;
+}
+
+.mines-mult-bar {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.mines-mult-box {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.mines-mult-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+}
+
+.mines-mult-val {
+    font-size: 16px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+}
+
+.mines-mult-val.gold { color: var(--gold); }
+.mines-mult-val.emerald { color: var(--emerald); }
+
+.mines-grid {
+    width: 100%;
+    max-width: 340px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 7px;
+    padding: 10px;
+    background: linear-gradient(145deg, #151a22 0%, #0e1218 100%);
+    border: 1.5px solid rgba(226, 184, 87, 0.28);
+    border-radius: 18px;
+    box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.mine-tile {
+    aspect-ratio: 1;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: linear-gradient(155deg, #242b38 0%, #171c25 100%);
+    box-shadow: 0 3px 0 #0b0e13, inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    cursor: pointer;
+    transition: transform 0.1s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.mine-tile:not(:disabled):active {
+    transform: translateY(2px) scale(0.95);
+}
+
+.mine-tile.safe {
+    background: linear-gradient(155deg, #166534 0%, #0d3b21 100%);
+    border-color: rgba(74, 222, 128, 0.65);
+    box-shadow: 0 0 12px rgba(34, 197, 94, 0.28);
+    animation: popIn 0.2s ease;
+}
+
+.mine-tile.exploded {
+    background: linear-gradient(155deg, #b91c1c 0%, #5c0b16 100%);
+    border-color: rgba(248, 113, 113, 0.8);
+    box-shadow: 0 0 16px rgba(239, 68, 68, 0.5);
+    animation: popIn 0.22s ease;
+}
+
+.mine-tile.mine-revealed {
+    background: rgba(127, 29, 29, 0.45);
+    border-color: rgba(248, 113, 113, 0.35);
+    opacity: 0.85;
+}
+
+.mine-tile.dim-safe {
+    background: rgba(20, 83, 45, 0.25);
+    border-color: rgba(74, 222, 128, 0.2);
+    opacity: 0.45;
+}
+
+.mines-dock {
+    padding: 10px 14px 14px;
+}
+
+.mines-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mines-cnt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.mines-cnt-lbl {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.mines-cnt-pills {
+    display: flex;
+    gap: 6px;
+}
+
+.mines-cnt-btn {
+    min-width: 38px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.mines-cnt-btn.active {
+    background: rgba(226, 184, 87, 0.2);
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.mines-cashout-btn:not(:disabled) {
+    background: linear-gradient(135deg, #eab308, #ca8a04);
+    color: #111;
+    font-weight: 900;
+}

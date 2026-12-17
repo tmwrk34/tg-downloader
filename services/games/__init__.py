@@ -3,8 +3,10 @@ Tavern Games & Texas Hold'em exports.
 """
 
 from services.games.auth import ValidatedWebUser, validate_telegram_init_data
+from services.games.blackjack import BlackjackSession, hand_value, is_natural_blackjack
 from services.games.economy import CasinoEconomyService, LeaderboardEntry, WalletProfile
 from services.games.manager import GamesTableManager, PokerRoomMeta, games_manager
+from services.games.mines import MinesSession, compute_mines_multiplier
 from services.games.poker.cards import Card, Deck, Rank, Suit
 from services.games.poker.engine import PokerTable
 from services.games.poker.evaluator import HandEvaluation, HandRank, evaluate_hand
@@ -27,6 +29,7 @@ from services.games.server import GamesWebServer
 
 __all__ = [
     "EUROPEAN_WHEEL_ORDER",
+    "BlackjackSession",
     "Card",
     "CasinoEconomyService",
     "Deck",
@@ -37,6 +40,7 @@ __all__ = [
     "HandRank",
     "HandWinner",
     "LeaderboardEntry",
+    "MinesSession",
     "MoveType",
     "Player",
     "PlayerStatus",
@@ -50,8 +54,11 @@ __all__ = [
     "ValidatedWebUser",
     "WalletProfile",
     "calculate_pots",
+    "compute_mines_multiplier",
     "evaluate_hand",
     "games_manager",
+    "hand_value",
+    "is_natural_blackjack",
     "parse_and_validate_bets",
     "spin_european_wheel",
     "validate_telegram_init_data",

@@ -15,8 +15,10 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 from services.games.auth import ValidatedWebUser, validate_telegram_init_data
+from services.games.blackjack import BlackjackSession
 from services.games.economy import CasinoEconomyService
 from services.games.manager import PokerRoomMeta, games_manager
+from services.games.mines import MinesSession
 from services.games.poker.engine import PokerTable
 from services.games.poker.evaluator import evaluate_hand
 from services.games.roulette import (
@@ -31,7 +33,7 @@ from services.games.roulette import (
 logger = logging.getLogger(__name__)
 
 STATIC_WEBAPP_DIR = Path(__file__).resolve().parent.parent.parent / "webapp"
-WEBAPP_ASSET_VERSION = "10"
+WEBAPP_ASSET_VERSION = "11"
 
 
 class GamesWebServer:
@@ -65,6 +67,9 @@ class GamesWebServer:
         self._roulette_rooms: dict[int, RouletteRoom] = {}
         self._roulette_connections: dict[int, set[web.WebSocketResponse]] = {}
         self._roulette_ws_user_map: dict[web.WebSocketResponse, int] = {}
+        # Active solo sessions keyed by user_id (survive page reloads)
+        self._blackjack_sessions: dict[int, BlackjackSession] = {}
+        self._mines_sessions: dict[int, MinesSession] = {}
 
         self._setup_routes()
 
@@ -92,6 +97,13 @@ class GamesWebServer:
         self.app.router.add_post("/api/poker/rooms", self._handle_create_poker_room)
         self.app.router.add_get("/api/roulette/history", self._handle_roulette_history)
         self.app.router.add_post("/api/roulette/spin", self._handle_roulette_spin)
+        self.app.router.add_get("/api/blackjack/state", self._handle_blackjack_state)
+        self.app.router.add_post("/api/blackjack/start", self._handle_blackjack_start)
+        self.app.router.add_post("/api/blackjack/action", self._handle_blackjack_action)
+        self.app.router.add_get("/api/mines/state", self._handle_mines_state)
+        self.app.router.add_post("/api/mines/start", self._handle_mines_start)
+        self.app.router.add_post("/api/mines/reveal", self._handle_mines_reveal)
+        self.app.router.add_post("/api/mines/cashout", self._handle_mines_cashout)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
         self.app.router.add_get("/ws/roulette", self._handle_roulette_ws)
 
@@ -310,6 +322,293 @@ class GamesWebServer:
                 "history": history,
             }
         )
+
+    # ------------------------------------------------------------------
+    # Blackjack (21) REST Endpoints
+    # ------------------------------------------------------------------
+    async def _handle_blackjack_state(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        prof = await self.economy.get_or_create_profile(
+            validated.user_id, validated.first_name, validated.username, chat_id=chat_id
+        )
+        sess = self._blackjack_sessions.get(validated.user_id)
+        if sess is None or sess.is_finished:
+            return web.json_response({"session": None, "balance": prof.balance})
+        return web.json_response(
+            {"session": sess.to_view_dict(balance=prof.balance), "balance": prof.balance}
+        )
+
+    async def _handle_blackjack_start(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        chat_id = self._resolve_chat_id(payload.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        existing = self._blackjack_sessions.get(validated.user_id)
+        if existing and not existing.is_finished:
+            return web.json_response(
+                {"error": "Завершите текущую раздачу!", "session": existing.to_view_dict()},
+                status=400,
+            )
+
+        try:
+            bet = int(payload.get("bet", 0))
+        except (TypeError, ValueError):
+            bet = 0
+        if bet <= 0 or bet > 100_000:
+            return web.json_response({"error": "Некорректная сумма ставки."}, status=400)
+
+        taken, rem = await self.economy.withdraw_for_table(
+            validated.user_id, bet, validated.first_name, validated.username, chat_id=chat_id
+        )
+        if taken < bet:
+            if taken > 0:
+                await self.economy.deposit_from_table(
+                    validated.user_id,
+                    taken,
+                    taken,
+                    validated.first_name,
+                    validated.username,
+                    chat_id=chat_id,
+                    played_hand=False,
+                )
+            return web.json_response(
+                {"error": f"Недостаточно кредитов (баланс: {rem + taken} 🪙)."}, status=400
+            )
+
+        sess = BlackjackSession(user_id=validated.user_id, chat_id=chat_id, bet=bet)
+        sess.deal_initial()
+        new_bal = rem
+        if sess.is_finished:
+            new_bal = await self.economy.deposit_from_table(
+                validated.user_id,
+                chips_returned=sess.payout,
+                session_buyin=sess.bet,
+                display_name=validated.first_name,
+                username=validated.username,
+                chat_id=chat_id,
+                played_hand=True,
+            )
+        else:
+            self._blackjack_sessions[validated.user_id] = sess
+
+        return web.json_response(sess.to_view_dict(balance=new_bal))
+
+    async def _handle_blackjack_action(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        sess = self._blackjack_sessions.get(validated.user_id)
+        if sess is None or sess.is_finished:
+            return web.json_response({"error": "Нет активной раздачи."}, status=400)
+
+        action = str(payload.get("action") or "").strip().lower()
+        prof = await self.economy.get_or_create_profile(
+            validated.user_id, validated.first_name, validated.username, chat_id=sess.chat_id
+        )
+        cur_bal = prof.balance
+
+        if action == "hit":
+            sess.hit()
+        elif action == "stand":
+            sess.stand()
+        elif action == "double":
+            if len(sess.player_cards) != 2:
+                return web.json_response(
+                    {"error": "Удвоение доступно только на первых 2 картах."}, status=400
+                )
+            extra = sess.bet
+            taken, rem = await self.economy.withdraw_for_table(
+                validated.user_id,
+                extra,
+                validated.first_name,
+                validated.username,
+                chat_id=sess.chat_id,
+            )
+            if taken < extra:
+                if taken > 0:
+                    await self.economy.deposit_from_table(
+                        validated.user_id,
+                        taken,
+                        taken,
+                        validated.first_name,
+                        validated.username,
+                        chat_id=sess.chat_id,
+                        played_hand=False,
+                    )
+                return web.json_response(
+                    {"error": "Недостаточно кредитов для удвоения."}, status=400
+                )
+            cur_bal = rem
+            sess.double_down()
+        else:
+            return web.json_response({"error": "Неизвестное действие."}, status=400)
+
+        if sess.is_finished:
+            self._blackjack_sessions.pop(validated.user_id, None)
+            cur_bal = await self.economy.deposit_from_table(
+                validated.user_id,
+                chips_returned=sess.payout,
+                session_buyin=sess.bet,
+                display_name=validated.first_name,
+                username=validated.username,
+                chat_id=sess.chat_id,
+                played_hand=True,
+            )
+
+        return web.json_response(sess.to_view_dict(balance=cur_bal))
+
+    # ------------------------------------------------------------------
+    # Mines (5x5 Grid) REST Endpoints
+    # ------------------------------------------------------------------
+    async def _handle_mines_state(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        prof = await self.economy.get_or_create_profile(
+            validated.user_id, validated.first_name, validated.username, chat_id=chat_id
+        )
+        sess = self._mines_sessions.get(validated.user_id)
+        if sess is None or sess.is_finished:
+            return web.json_response({"session": None, "balance": prof.balance})
+        return web.json_response(
+            {"session": sess.to_view_dict(balance=prof.balance), "balance": prof.balance}
+        )
+
+    async def _handle_mines_start(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        chat_id = self._resolve_chat_id(payload.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        existing = self._mines_sessions.get(validated.user_id)
+        if existing and not existing.is_finished:
+            return web.json_response(
+                {"error": "Завершите текущий раунд Мины!", "session": existing.to_view_dict()},
+                status=400,
+            )
+
+        try:
+            bet = int(payload.get("bet", 0))
+            mines_count = int(payload.get("mines_count", 3))
+        except (TypeError, ValueError):
+            return web.json_response({"error": "Некорректные параметры."}, status=400)
+        if bet <= 0 or bet > 100_000:
+            return web.json_response({"error": "Некорректная сумма ставки."}, status=400)
+        if not (1 <= mines_count <= 24):
+            return web.json_response(
+                {"error": "Количество мин должно быть от 1 до 24."}, status=400
+            )
+
+        taken, rem = await self.economy.withdraw_for_table(
+            validated.user_id, bet, validated.first_name, validated.username, chat_id=chat_id
+        )
+        if taken < bet:
+            if taken > 0:
+                await self.economy.deposit_from_table(
+                    validated.user_id,
+                    taken,
+                    taken,
+                    validated.first_name,
+                    validated.username,
+                    chat_id=chat_id,
+                    played_hand=False,
+                )
+            return web.json_response(
+                {"error": f"Недостаточно кредитов (баланс: {rem + taken} 🪙)."}, status=400
+            )
+
+        sess = MinesSession.create(
+            user_id=validated.user_id,
+            chat_id=chat_id,
+            bet=bet,
+            mines_count=mines_count,
+        )
+        self._mines_sessions[validated.user_id] = sess
+        return web.json_response(sess.to_view_dict(balance=rem))
+
+    async def _handle_mines_reveal(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            payload = await request.json()
+            tile = int(payload.get("tile", -1))
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        sess = self._mines_sessions.get(validated.user_id)
+        if sess is None or sess.is_finished:
+            return web.json_response({"error": "Нет активного раунда."}, status=400)
+
+        ok, msg = sess.reveal(tile)
+        if not ok:
+            return web.json_response({"error": msg}, status=400)
+
+        prof = await self.economy.get_or_create_profile(
+            validated.user_id, validated.first_name, validated.username, chat_id=sess.chat_id
+        )
+        cur_bal = prof.balance
+        if sess.is_finished:
+            self._mines_sessions.pop(validated.user_id, None)
+            cur_bal = await self.economy.deposit_from_table(
+                validated.user_id,
+                chips_returned=sess.payout,
+                session_buyin=sess.bet,
+                display_name=validated.first_name,
+                username=validated.username,
+                chat_id=sess.chat_id,
+                played_hand=True,
+            )
+        return web.json_response(sess.to_view_dict(balance=cur_bal))
+
+    async def _handle_mines_cashout(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        sess = self._mines_sessions.get(validated.user_id)
+        if sess is None or sess.is_finished:
+            return web.json_response({"error": "Нет активного раунда."}, status=400)
+
+        ok, msg = sess.cashout()
+        if not ok:
+            return web.json_response({"error": msg}, status=400)
+
+        self._mines_sessions.pop(validated.user_id, None)
+        new_bal = await self.economy.deposit_from_table(
+            validated.user_id,
+            chips_returned=sess.payout,
+            session_buyin=sess.bet,
+            display_name=validated.first_name,
+            username=validated.username,
+            chat_id=sess.chat_id,
+            played_hand=True,
+        )
+        return web.json_response(sess.to_view_dict(balance=new_bal))
 
     @staticmethod
     def _serialize_state(

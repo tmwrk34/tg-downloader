@@ -1,12 +1,20 @@
-// Telegram WebApp Tavern Casino Client Entrypoint (v10 • Multiplayer Roulette + Casino Hub)
+// Telegram WebApp Tavern Casino Client Entrypoint (v11 • Hold'em + Roulette + Blackjack + Mines)
 
+import {
+    initBlackjackController,
+    loadBlackjackState,
+    renderBlackjackUI,
+    sendBlackjackAction,
+    setBlackjackBet,
+    startBlackjackHand,
+} from "./js/blackjack.js?v=11";
 import {
     animatePotCounter,
     haptic,
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=10";
+} from "./js/fx.js?v=11";
 import {
     createCustomPokerRoom,
     getWalletBalance,
@@ -17,14 +25,24 @@ import {
     rerenderHubTranslations,
     selectBlindsPreset,
     setLocalWalletBalance,
-} from "./js/hub.js?v=10";
+} from "./js/hub.js?v=11";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=10";
+} from "./js/i18n.js?v=11";
+import {
+    cashoutMines,
+    initMinesController,
+    loadMinesState,
+    renderMinesUI,
+    setMinesBet,
+    setMinesCount,
+    startMinesGame,
+    tapMinesTile,
+} from "./js/mines.js?v=11";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -34,7 +52,7 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=10";
+} from "./js/raise.js?v=11";
 import {
     clearRouletteBets,
     connectRouletteWs,
@@ -53,8 +71,8 @@ import {
     spinRoulette,
     tapRouletteNumber,
     undoRouletteBet,
-} from "./js/roulette.js?v=10";
-import { syncTurnTimer } from "./js/timer.js?v=10";
+} from "./js/roulette.js?v=11";
+import { syncTurnTimer } from "./js/timer.js?v=11";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -133,7 +151,7 @@ function resolveInitialChatId() {
     if (fromQuery) return fromQuery;
 
     const startApp = tg?.initDataUnsafe?.start_param || "";
-    const match = startApp.match(/(?:poker_|roulette_|hub_|casino_)?chat_(-?\d+)/);
+    const match = startApp.match(/(?:poker_|roulette_|blackjack_|mines_|hub_|casino_)?chat_(-?\d+)/);
     if (match) {
         return match[1];
     }
@@ -146,11 +164,13 @@ function resolveInitialChatId() {
 function resolveInitialMode() {
     const urlParams = new URLSearchParams(window.location.search);
     const fromQuery = (urlParams.get("mode") || "").toLowerCase();
-    if (fromQuery === "roulette" || fromQuery === "poker" || fromQuery === "hub") {
+    if (["roulette", "poker", "blackjack", "mines", "hub"].includes(fromQuery)) {
         return fromQuery;
     }
     const startApp = (tg?.initDataUnsafe?.start_param || "").toLowerCase();
     if (startApp.startsWith("roulette_")) return "roulette";
+    if (startApp.startsWith("blackjack_")) return "blackjack";
+    if (startApp.startsWith("mines_")) return "mines";
     if (startApp.startsWith("poker_")) return "poker";
     return "hub";
 }
@@ -162,6 +182,8 @@ function showView(viewName) {
         poker_lobby: "view-poker-lobby",
         poker_table: "view-poker-table",
         roulette: "view-roulette",
+        blackjack: "view-blackjack",
+        mines: "view-mines",
     };
     Object.entries(screens).forEach(([key, id]) => {
         const el = document.getElementById(id);
@@ -198,6 +220,20 @@ async function openRoulette() {
     await Promise.all([loadCasinoProfile(), loadRouletteHistory()]);
     connectRouletteWs();
     requestAnimationFrame(() => drawWheel());
+}
+
+async function openBlackjack() {
+    disconnectPokerWs();
+    disconnectRouletteWs();
+    showView("blackjack");
+    await Promise.all([loadCasinoProfile(), loadBlackjackState()]);
+}
+
+async function openMines() {
+    disconnectPokerWs();
+    disconnectRouletteWs();
+    showView("mines");
+    await Promise.all([loadCasinoProfile(), loadMinesState()]);
 }
 
 function joinPokerRoom(roomId, roomName) {
@@ -656,6 +692,8 @@ function toggleLanguage() {
     toggleI18nLanguage(() => {
         rerenderHubTranslations();
         rerenderRouletteTranslations();
+        renderBlackjackUI();
+        renderMinesUI();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
         if (currentTable) renderTableState(currentTable);
     });
@@ -676,10 +714,28 @@ async function bootstrap() {
         showNotice,
         onSpinComplete: () => loadLeaderboard(),
     });
+    initBlackjackController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        getBalance: getWalletBalance,
+        setBalance: setLocalWalletBalance,
+        showNotice,
+        onRoundComplete: () => loadLeaderboard(),
+    });
+    initMinesController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        getBalance: getWalletBalance,
+        setBalance: setLocalWalletBalance,
+        showNotice,
+        onRoundComplete: () => loadLeaderboard(),
+    });
 
     applyStaticTranslations(() => {
         rerenderHubTranslations();
         rerenderRouletteTranslations();
+        renderBlackjackUI();
+        renderMinesUI();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
     });
 
@@ -737,6 +793,10 @@ async function bootstrap() {
     const mode = resolveInitialMode();
     if (mode === "roulette") {
         await openRoulette();
+    } else if (mode === "blackjack") {
+        await openBlackjack();
+    } else if (mode === "mines") {
+        await openMines();
     } else if (mode === "poker") {
         await openPokerLobby();
     } else {
@@ -755,6 +815,8 @@ Object.assign(window, {
     openHub,
     openPokerLobby,
     openRoulette,
+    openBlackjack,
+    openMines,
     joinPokerRoom,
     leavePokerTableToLobby,
     refreshPokerRooms,
@@ -784,6 +846,14 @@ Object.assign(window, {
     rlRemoveBet: removeRouletteBetByKey,
     rlSpin: spinRoulette,
     rlDismissOverlay: dismissRouletteOverlay,
+    bjSetBet: setBlackjackBet,
+    bjStart: startBlackjackHand,
+    bjAction: sendBlackjackAction,
+    minesSetBet: setMinesBet,
+    minesSetCount: setMinesCount,
+    minesStart: startMinesGame,
+    minesTapTile: tapMinesTile,
+    minesCashout: cashoutMines,
 });
 
 window.addEventListener("DOMContentLoaded", bootstrap);

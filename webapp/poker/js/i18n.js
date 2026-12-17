@@ -32,6 +32,31 @@ export const I18N = {
         modePokerDesc: "6-max столы, отдельные комнаты, блайнды и таймер",
         modeRouletteTitle: "Европейская Рулетка",
         modeRouletteDesc: "0–36 • Прямые 35:1, сплит, стрит, каре, дюжины",
+        modeBlackjackTitle: "Блекджек 21",
+        modeBlackjackDesc: "Против дилера • 3:2 за Blackjack, удвоение 2×",
+        modeMinesTitle: "Мины 5×5",
+        modeMinesDesc: "Открывай алмазы 💎, расти множитель и забирай куш",
+        bjBrand: "Блекджек 21",
+        bjDealer: "Дилер",
+        bjPlayer: "Вы",
+        bjHit: "Ещё карту",
+        bjStand: "Хватит",
+        bjDouble: "2× Удвоить",
+        bjDeal: (bet) => `Раздать (${bet} 🪙)`,
+        bjResBlackjack: (pay) => `🔥 BLACKJACK 3:2! Выплата +${pay} 🪙`,
+        bjResWin: (pay) => `🎉 Победа! Выплата ${pay} 🪙`,
+        bjResPush: (bet) => `🤝 Ничья — ставка ${bet} 🪙 возвращена`,
+        bjResBust: (bet) => `💥 Перебор (>21) · −${bet} 🪙`,
+        bjResLose: (bet) => `Дилер выиграл · −${bet} 🪙`,
+        minesBrand: "Мины 5×5",
+        minesCountLabel: "Мины",
+        minesCurrentMult: "Текущий",
+        minesNextMult: "Следующий",
+        minesStart: (bet, m) => `Старт (${bet} 🪙 · ${m} мин)`,
+        minesPickTile: "Выберите клетку на поле…",
+        minesCashout: (amt, mult) => `💎 Забрать ${amt} 🪙 (${mult.toFixed(2)}×)`,
+        minesWin: (amt, mult) => `💎 Забрали ${amt} 🪙 (${mult.toFixed(2)}×)!`,
+        minesBoom: (bet) => `💥 Бум! Мина · −${bet} 🪙`,
         playBtn: "Играть →",
         leaderboardTitle: "🏆 Рейтинг игроков",
         leaderboardEmpty: "Пока нет сыгранных партий — стань первым!",
@@ -129,6 +154,31 @@ export const I18N = {
         modePokerDesc: "6-max tables, separate rooms, blinds & turn timer",
         modeRouletteTitle: "European Roulette",
         modeRouletteDesc: "0–36 • Straight 35:1, Split, Street, Corner, Dozens",
+        modeBlackjackTitle: "Blackjack 21",
+        modeBlackjackDesc: "Beat the dealer • 3:2 Blackjack, Hit, Stand, Double",
+        modeMinesTitle: "Mines 5×5",
+        modeMinesDesc: "Reveal diamonds 💎, build multiplier & cash out",
+        bjBrand: "Blackjack 21",
+        bjDealer: "Dealer",
+        bjPlayer: "You",
+        bjHit: "Hit",
+        bjStand: "Stand",
+        bjDouble: "2× Double",
+        bjDeal: (bet) => `Deal (${bet} 🪙)`,
+        bjResBlackjack: (pay) => `🔥 BLACKJACK 3:2! Paid ${pay} 🪙`,
+        bjResWin: (pay) => `🎉 You win! Paid ${pay} 🪙`,
+        bjResPush: (bet) => `🤝 Push — ${bet} 🪙 returned`,
+        bjResBust: (bet) => `💥 Bust (>21) · −${bet} 🪙`,
+        bjResLose: (bet) => `Dealer wins · −${bet} 🪙`,
+        minesBrand: "Mines 5×5",
+        minesCountLabel: "Mines",
+        minesCurrentMult: "Current",
+        minesNextMult: "Next",
+        minesStart: (bet, m) => `Start (${bet} 🪙 · ${m} mines)`,
+        minesPickTile: "Tap a tile to reveal…",
+        minesCashout: (amt, mult) => `💎 Cash Out ${amt} 🪙 (${mult.toFixed(2)}×)`,
+        minesWin: (amt, mult) => `💎 Cashed out ${amt} 🪙 (${mult.toFixed(2)}×)!`,
+        minesBoom: (bet) => `💥 Boom! Hit a mine · −${bet} 🪙`,
         playBtn: "Play →",
         leaderboardTitle: "🏆 Leaderboard",
         leaderboardEmpty: "No games played yet — be the first!",
@@ -251,7 +301,29 @@ export function applyStaticTranslations(onAfterApply) {
     setText("mode-roulette-title", t("modeRouletteTitle"));
     setText("mode-roulette-desc", t("modeRouletteDesc"));
     setText("mode-roulette-cta", t("playBtn"));
+    setText("mode-bj-title", t("modeBlackjackTitle"));
+    setText("mode-bj-desc", t("modeBlackjackDesc"));
+    setText("mode-bj-cta", t("playBtn"));
+    setText("mode-mines-title", t("modeMinesTitle"));
+    setText("mode-mines-desc", t("modeMinesDesc"));
+    setText("mode-mines-cta", t("playBtn"));
     setText("hub-leaderboard-title", t("leaderboardTitle"));
+
+    // Blackjack
+    setText("bj-brand-title", t("bjBrand"));
+    setText("bj-back-btn", t("backToHub"));
+    setText("bj-dealer-label", t("bjDealer"));
+    setText("bj-player-label", t("bjPlayer"));
+    setText("bj-btn-hit", t("bjHit"));
+    setText("bj-btn-stand", t("bjStand"));
+    setText("bj-btn-double", t("bjDouble"));
+
+    // Mines
+    setText("mines-brand-title", t("minesBrand"));
+    setText("mines-back-btn", t("backToHub"));
+    setText("mines-count-label", t("minesCountLabel"));
+    setText("mines-cur-label", t("minesCurrentMult"));
+    setText("mines-next-label", t("minesNextMult"));
 
     // Poker Lobby
     setText("lobby-brand-title", t("pokerLobbyBrand"));
