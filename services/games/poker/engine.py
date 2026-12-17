@@ -260,11 +260,11 @@ class PokerTable:
 
         self.stage = GameStage.PREFLOP
         self.last_action_desc = (
-            f"Нова роздача! Блайнди: {sb_player.display_name} ({self.config.small_blind}), "
+            f"Новая раздача! Блайнды: {sb_player.display_name} ({self.config.small_blind}), "
             f"{bb_player.display_name} ({self.config.big_blind})."
         )
         self._set_turn(first_to_act)
-        return True, "Роздачу розпочато!"
+        return True, "Раздача началась!"
 
     def _next_occupied_seat(self, from_seat: int, subset: list[Player] | None = None) -> int:
         pool_ids = (
@@ -296,20 +296,20 @@ class PokerTable:
         self, user_id: int, move: MoveType | str, raise_amount: int | None = None
     ) -> tuple[bool, str]:
         if self.stage in (GameStage.WAITING, GameStage.HAND_ENDED, GameStage.SHOWDOWN):
-            return False, "Зараз не час для ходів!"
+            return False, "Сейчас не время для ходов!"
 
         if self.current_turn_seat is None:
-            return False, "Немає активного гравця!"
+            return False, "Нет активного игрока!"
 
         current_player = self.seats[self.current_turn_seat]
         if not current_player or current_player.user_id != user_id:
-            return False, "Зараз не ваш хід!"
+            return False, "Сейчас не ваш ход!"
 
         if isinstance(move, str):
             try:
                 move = MoveType(move.lower())
             except ValueError:
-                return False, f"Невідомий хід '{move}'"
+                return False, f"Неизвестный ход '{move}'"
 
         to_call = self.highest_bet - current_player.current_bet
 
@@ -320,7 +320,7 @@ class PokerTable:
             if to_call > 0:
                 return (
                     False,
-                    f"Не можна чекати! Потрібно зрівняти {to_call} фішок або скинути карти.",
+                    f"Нельзя чекать! Нужно уравнять {to_call} фишек или сбросить карты.",
                 )
             self.last_action_desc = f"{current_player.display_name}: Чек."
             return self._advance_turn()
@@ -344,7 +344,7 @@ class PokerTable:
             # Total chips needed to reach raise_amount
             additional_needed = raise_amount - current_player.current_bet
             if additional_needed <= to_call:
-                return False, f"Рейз має бути більшим за колл ({to_call})!"
+                return False, f"Рейз должен быть больше колла ({to_call})!"
 
             if additional_needed > current_player.chips:
                 # Treat as All-In
@@ -352,20 +352,20 @@ class PokerTable:
 
             raise_delta = raise_amount - self.highest_bet
             if raise_delta < self.min_raise_step and (additional_needed < current_player.chips):
-                return False, f"Мінімальний крок підвищення — {self.min_raise_step}!"
+                return False, f"Минимальный шаг повышения — {self.min_raise_step}!"
 
             self._commit_bet(current_player, additional_needed)
             if raise_delta > self.min_raise_step:
                 self.min_raise_step = raise_delta
             self.highest_bet = raise_amount
 
-            self.last_action_desc = f"{current_player.display_name}: Підвищення до {raise_amount}."
+            self.last_action_desc = f"{current_player.display_name}: Рейз до {raise_amount}."
             return self._advance_turn(after_raise=True)
 
         if move == MoveType.ALL_IN:
             all_in_chips = current_player.chips
             if all_in_chips <= 0:
-                return False, "У вас немає фішок для олл-іну!"
+                return False, "У вас нет фишек для олл-ина!"
             new_bet_total = current_player.current_bet + all_in_chips
             self._commit_bet(current_player, all_in_chips)
 
@@ -384,11 +384,11 @@ class PokerTable:
                 )
                 return self._advance_turn(after_raise=False)
 
-        return False, "Неприпустима дія!"
+        return False, "Недопустимое действие!"
 
     def _handle_fold(self, player: Player) -> tuple[bool, str]:
         player.status = PlayerStatus.FOLDED
-        self.last_action_desc = f"{player.display_name}: Пас (Фолд)."
+        self.last_action_desc = f"{player.display_name}: Пас."
 
         active = [
             p
@@ -397,7 +397,7 @@ class PokerTable:
         ]
         if len(active) <= 1:
             self._resolve_single_remaining_winner()
-            return True, "Ви скинули карти."
+            return True, "Вы сбросили карты."
 
         return self._advance_turn()
 
@@ -405,10 +405,15 @@ class PokerTable:
         """Advance turn to the next player, or progress to the next street if round complete."""
         self._cancel_turn_timer()
 
+        if after_raise:
+            for p in self.seats:
+                if p is not None and p.seat_index != self.current_turn_seat:
+                    p._acted_this_round = False
+
         active = self.get_active_in_hand_players()
         if len(active) <= 1:
             self._resolve_single_remaining_winner()
-            return True, "Роздача завершена."
+            return True, "Раздача завершена."
 
         acting = self.get_acting_players()
         # If 0 or 1 acting player left (everyone else all-in), run out the board!
@@ -418,16 +423,16 @@ class PokerTable:
                 p.current_bet == self.highest_bet or p.status == PlayerStatus.ALL_IN for p in active
             ):
                 self._run_out_board()
-                return True, "Усі ва-банк! Відкриваємо карти."
+                return True, "Все ва-банк! Открываем карты."
 
         next_seat = self._find_next_turn_seat()
         if next_seat is not None:
             self._set_turn(next_seat)
-            return True, "Хід перейшов до наступного гравця."
+            return True, "Ход перешёл к следующему игроку."
         else:
             # Round of betting is complete
             self._next_stage()
-            return True, f"Перехід до раунду {self.stage.value}."
+            return True, f"Переход к раунду {self.stage.value}."
 
     def _find_next_turn_seat(self) -> int | None:
         """

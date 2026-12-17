@@ -156,6 +156,75 @@ let prevState = {
 };
 let stageBannerTimer = null;
 let potAnimFrame = null;
+let turnTimerInterval = null;
+let activeTurnDeadlineMs = null;
+let activeTurnTotalSec = 45;
+let activeTurnSeatIdx = null;
+let warnedLowTime = false;
+
+function stopTurnTimerLoop() {
+    if (turnTimerInterval) {
+        clearInterval(turnTimerInterval);
+        turnTimerInterval = null;
+    }
+    activeTurnDeadlineMs = null;
+    activeTurnSeatIdx = null;
+    warnedLowTime = false;
+}
+
+function updateTurnTimerUI() {
+    if (activeTurnSeatIdx === null || activeTurnDeadlineMs === null) return;
+    const fill = document.getElementById(`seat-timer-fill-${activeTurnSeatIdx}`);
+    const txt = document.getElementById(`seat-timer-text-${activeTurnSeatIdx}`);
+    if (!fill || !txt) return;
+
+    const remMs = Math.max(0, activeTurnDeadlineMs - Date.now());
+    const remSec = Math.ceil(remMs / 1000);
+    const pct = Math.max(0, Math.min(100, (remMs / (activeTurnTotalSec * 1000)) * 100));
+
+    fill.style.width = `${pct.toFixed(1)}%`;
+    txt.textContent = `${remSec}s`;
+
+    const isDanger = remSec <= 8;
+    const isWarn = !isDanger && remSec <= 15;
+    fill.classList.toggle("warn", isWarn);
+    fill.classList.toggle("danger", isDanger);
+    txt.classList.toggle("danger", isDanger);
+
+    if (
+        !warnedLowTime &&
+        remSec <= 5 &&
+        remSec > 0 &&
+        currentTable?.viewer_actions?.is_my_turn
+    ) {
+        warnedLowTime = true;
+        haptic("notify", "warning");
+    }
+}
+
+function syncTurnTimer(data) {
+    const seatIdx = data.current_turn_seat;
+    const secLeft = data.turn_seconds_left;
+    const totalSec = data.turn_timeout_seconds || 45;
+
+    if (seatIdx === null || seatIdx === undefined || secLeft === null || secLeft === undefined) {
+        stopTurnTimerLoop();
+        return;
+    }
+
+    const seatChanged = seatIdx !== activeTurnSeatIdx;
+    activeTurnSeatIdx = seatIdx;
+    activeTurnTotalSec = totalSec;
+    activeTurnDeadlineMs = Date.now() + Math.max(0, secLeft) * 1000;
+    if (seatChanged) {
+        warnedLowTime = false;
+    }
+
+    updateTurnTimerUI();
+    if (!turnTimerInterval) {
+        turnTimerInterval = setInterval(updateTurnTimerUI, 200);
+    }
+}
 
 function haptic(type, style = "light") {
     try {
@@ -621,6 +690,18 @@ function renderTableState(data) {
             `;
         }
 
+        const timerRowHtml =
+            isTurn && data.turn_seconds_left !== null && data.turn_seconds_left !== undefined
+                ? `
+                <div class="seat-timer-row">
+                    <div class="seat-timer-track">
+                        <div id="seat-timer-fill-${idx}" class="seat-timer-fill"></div>
+                    </div>
+                    <span id="seat-timer-text-${idx}" class="seat-timer-text">${data.turn_seconds_left}s</span>
+                </div>
+                `
+                : "";
+
         seatElem.innerHTML = `
             <div class="seat-pod">
                 ${dealerBadge}
@@ -631,6 +712,7 @@ function renderTableState(data) {
                         <div class="seat-chips">${seat.chips} 🪙</div>
                     </div>
                 </div>
+                ${timerRowHtml}
                 ${readyBadge}
                 ${betPill}
                 ${miniCardsHtml}
@@ -760,7 +842,8 @@ function renderTableState(data) {
         document.getElementById("btn-rebuy").classList.toggle("hidden", !(iAmSeated && myChips === 0));
     }
 
-    // Commit animation diff snapshot
+    // Commit animation diff snapshot & sync live countdown timer
+    syncTurnTimer(data);
     prevState = {
         stage: data.stage,
         pot: newPot,

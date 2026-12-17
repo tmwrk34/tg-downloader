@@ -50,12 +50,14 @@ class Player:
     current_bet: int = 0  # Chips bet in the current betting round
     total_hand_bet: int = 0  # Total chips invested into the whole hand (for pot split)
     is_ready: bool = False  # Ready-up flag for automatic hand start
+    _acted_this_round: bool = False  # Tracks whether player acted in current betting street
 
     def reset_for_hand(self) -> None:
         self.hole_cards = []
         self.current_bet = 0
         self.total_hand_bet = 0
         self.is_ready = False
+        self._acted_this_round = False
         if self.chips > 0 and self.status != PlayerStatus.SITTING_OUT:
             self.status = PlayerStatus.ACTIVE
         elif self.chips == 0:

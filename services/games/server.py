@@ -71,12 +71,12 @@ class GamesWebServer:
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?v=5&{request.query_string}" if request.query_string else "?v=5"
+        qs = f"?v=6&{request.query_string}" if request.query_string else "?v=6"
         return web.HTTPFound(location=f"/poker/index.html{qs}")
 
     async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
-        if request.query.get("v") != "5":
-            qs = f"?v=5&{request.query_string}" if request.query_string else "?v=5"
+        if request.query.get("v") != "6":
+            qs = f"?v=6&{request.query_string}" if request.query_string else "?v=6"
             return web.HTTPFound(location=f"/poker/index.html{qs}")
         return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 
@@ -117,6 +117,7 @@ class GamesWebServer:
         state = table.to_view_dict(viewer_user_id=viewer_user_id)
         state["small_blind"] = table.config.small_blind
         state["big_blind"] = table.config.big_blind
+        state["turn_timeout_seconds"] = table.config.turn_timeout_seconds
         hand_rank_ru = ""
         hand_rank_en = ""
         if viewer_user_id is not None:

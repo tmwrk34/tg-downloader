@@ -127,3 +127,36 @@ async def test_poker_turn_timeout_auto_resolves():
     # Hand should have auto-folded for timed out player
     assert table.stage == GameStage.HAND_ENDED
     assert len(table.winners) == 1
+
+
+@pytest.mark.asyncio
+async def test_poker_second_hand_bb_option_preserved():
+    """Verify _acted_this_round resets between hands so BB always gets their preflop option."""
+    table = PokerTable(chat_id=-100555)
+    table.sit_down(user_id=1, display_name="Alice", preferred_seat=0)
+    table.sit_down(user_id=2, display_name="Bob", preferred_seat=1)
+
+    # Hand 1: SB folds immediately
+    ok, _ = table.start_hand()
+    assert ok is True
+    first_p = table.seats[table.current_turn_seat]
+    assert first_p is not None
+    table.player_move(first_p.user_id, MoveType.FOLD)
+    assert table.stage == GameStage.HAND_ENDED
+
+    # Hand 2: SB calls BB -> must NOT skip BB's option!
+    ok, _ = table.start_hand()
+    assert ok is True
+    sb_p = table.seats[table.current_turn_seat]
+    assert sb_p is not None
+    ok, _ = table.player_move(sb_p.user_id, MoveType.CALL)
+    assert ok is True
+    assert table.stage == GameStage.PREFLOP
+    bb_p = table.seats[table.current_turn_seat]
+    assert bb_p is not None and bb_p.user_id != sb_p.user_id
+
+    # BB checks -> advances to Flop
+    ok, _ = table.player_move(bb_p.user_id, MoveType.CHECK)
+    assert ok is True
+    assert table.stage == GameStage.FLOP
+    table._cancel_turn_timer()
