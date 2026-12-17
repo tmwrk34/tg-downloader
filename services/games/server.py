@@ -50,6 +50,7 @@ class GamesWebServer:
         self.app.router.add_get("/poker", self._handle_root_redirect)
         self.app.router.add_get("/poker/", self._handle_root_redirect)
         self.app.router.add_get("/api/health", self._handle_health)
+        self.app.router.add_get("/api/tables", self._handle_list_tables)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
 
         # Serve static WebApp files without directory listing
@@ -63,6 +64,35 @@ class GamesWebServer:
 
     async def _handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "tavern-games-server"})
+
+    async def _handle_list_tables(self, request: web.Request) -> web.Response:
+        """Return allowed poker tables for an authenticated Telegram WebApp user."""
+        init_data_raw = request.query.get("init_data") or request.headers.get(
+            "X-Telegram-Init-Data", ""
+        )
+        validated = validate_telegram_init_data(init_data_raw, self.bot_token)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        # Prefer negative (group) chats from whitelist, then user's personal chat
+        group_ids = sorted(cid for cid in (self.allowed_chat_ids or set()) if cid < 0)
+        if not group_ids:
+            group_ids = [validated.user_id]
+
+        tables = []
+        for idx, cid in enumerate(group_ids, 1):
+            table = games_manager.poker_tables.get(cid)
+            seated = sum(1 for s in table.seats if s is not None) if table else 0
+            label = f"Стіл #{idx}" if cid < 0 else "Приватний стіл"
+            tables.append({"chat_id": cid, "label": label, "seated": seated})
+
+        return web.json_response(
+            {
+                "user_id": validated.user_id,
+                "default_chat_id": group_ids[0],
+                "tables": tables,
+            }
+        )
 
     @staticmethod
     def _serialize_state(table: PokerTable, viewer_user_id: int | None) -> dict[str, Any]:

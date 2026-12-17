@@ -1,4 +1,4 @@
-// Telegram WebApp Texas Hold'em Client
+// Telegram WebApp Texas Hold'em Client (v2)
 const tg = window.Telegram?.WebApp;
 if (tg) {
     tg.ready();
@@ -8,46 +8,146 @@ if (tg) {
 let ws = null;
 let currentTable = null;
 let myUserId = null;
+let chatId = null;
 let authFailed = false;
 let reconnectTimer = null;
 
-// Parse chat_id from URL query (`?chat_id=...`) or Telegram `start_param` (`chat_...`)
-const urlParams = new URLSearchParams(window.location.search);
-let chatId = urlParams.get("chat_id");
-const startApp = tg?.initDataUnsafe?.start_param || "";
-if (!chatId && startApp.startsWith("chat_")) {
-    chatId = startApp.replace("chat_", "");
+function resolveInitData() {
+    if (tg?.initData && tg.initData.length > 0) {
+        return tg.initData;
+    }
+    // Fallback: Telegram Desktop / Web sometimes passes tgWebAppData in URL hash
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    return hashParams.get("tgWebAppData") || "";
 }
 
-const initData = tg?.initData || "";
-if (tg?.initDataUnsafe?.user) {
-    myUserId = tg.initDataUnsafe.user.id;
+function resolveInitialChatId() {
+    const urlParams = new URLSearchParams(window.location.search);
+    const fromQuery = urlParams.get("chat_id");
+    if (fromQuery) return fromQuery;
+
+    const startApp = tg?.initDataUnsafe?.start_param || "";
+    if (startApp.startsWith("chat_")) {
+        return startApp.replace("chat_", "");
+    }
+    if (tg?.initDataUnsafe?.chat?.id) {
+        return String(tg.initDataUnsafe.chat.id);
+    }
+    return null;
 }
 
 function setStatusBadge(text, cls) {
-    const statusBadge = document.getElementById("connection-status");
-    statusBadge.textContent = text;
-    statusBadge.className = `status-badge ${cls}`.trim();
+    const pill = document.getElementById("connection-status");
+    const label = pill.querySelector(".conn-label");
+    if (label) label.textContent = text;
+    pill.className = `conn-pill ${cls}`.trim();
 }
 
-function initWebSocket() {
-    if (authFailed) return;
-    if (!initData || !chatId) {
+function parseCardParts(cardStr) {
+    const s = String(cardStr || "").trim();
+    const suits = ["♠", "♥", "♦", "♣"];
+    for (const suit of suits) {
+        if (s.includes(suit)) {
+            return { rank: s.replace(suit, "").trim(), suit };
+        }
+    }
+    return { rank: s, suit: "" };
+}
+
+function buildPlayingCardEl(cardStr) {
+    const { rank, suit } = parseCardParts(cardStr);
+    const el = document.createElement("div");
+    el.className = `playing-card ${isRedCard(cardStr) ? "red" : "black"}`;
+    el.innerHTML = `
+        <div class="card-corner">
+            <span class="card-rank">${escapeHtml(rank)}</span>
+            <span class="card-suit-sm">${escapeHtml(suit)}</span>
+        </div>
+        <span class="card-suit-lg">${escapeHtml(suit)}</span>
+    `;
+    return el;
+}
+
+async function bootstrap() {
+    const initData = resolveInitData();
+    if (tg?.initDataUnsafe?.user) {
+        myUserId = tg.initDataUnsafe.user.id;
+    }
+
+    if (!initData) {
         setStatusBadge("Лише Telegram", "error");
         document.getElementById("action-summary").textContent =
-            "Відкрий стіл через кнопку /poker у Telegram!";
+            "Відкрий стіл через /poker у Telegram";
         return;
     }
 
+    chatId = resolveInitialChatId();
+
+    // Fetch allowed tables from backend so opening from Bot Menu Button auto-joins the group table
+    try {
+        const resp = await fetch(`/api/tables?init_data=${encodeURIComponent(initData)}`);
+        if (resp.ok) {
+            const info = await resp.json();
+            if (!myUserId && info.user_id) {
+                myUserId = info.user_id;
+            }
+            if (!chatId && info.default_chat_id) {
+                chatId = String(info.default_chat_id);
+            }
+            const tables = info.tables || [];
+            const select = document.getElementById("table-select");
+            if (tables.length > 1 && select) {
+                select.innerHTML = "";
+                tables.forEach((t) => {
+                    const opt = document.createElement("option");
+                    opt.value = String(t.chat_id);
+                    opt.textContent = t.seated > 0 ? `${t.label} (${t.seated})` : t.label;
+                    if (String(t.chat_id) === String(chatId)) opt.selected = true;
+                    select.appendChild(opt);
+                });
+                select.classList.remove("hidden");
+            }
+        }
+    } catch (e) {
+        console.warn("Could not fetch table list:", e);
+    }
+
+    if (!chatId && myUserId) {
+        chatId = String(myUserId);
+    }
+
+    if (!chatId) {
+        setStatusBadge("Немає столу", "error");
+        document.getElementById("action-summary").textContent = "Не вдалося визначити чат";
+        return;
+    }
+
+    initWebSocket(initData);
+}
+
+function handleTableSwitch(newChatId) {
+    if (!newChatId || String(newChatId) === String(chatId)) return;
+    chatId = String(newChatId);
+    authFailed = false;
+    clearTimeout(reconnectTimer);
+    if (ws) {
+        ws.onclose = null;
+        ws.close();
+    }
+    initWebSocket(resolveInitData());
+}
+
+function initWebSocket(initData) {
+    if (authFailed) return;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = window.location.host;
     const wsUrl = `${protocol}//${host}/ws/poker?chat_id=${encodeURIComponent(chatId)}&init_data=${encodeURIComponent(initData)}`;
 
-    setStatusBadge("З'єднання...", "");
+    setStatusBadge("З'єднання…", "");
     ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-        setStatusBadge("Підключено", "connected");
+        setStatusBadge("Онлайн", "connected");
     };
 
     ws.onmessage = (event) => {
@@ -74,9 +174,9 @@ function initWebSocket() {
 
     ws.onclose = () => {
         if (authFailed) return;
-        setStatusBadge("Відключено", "error");
+        setStatusBadge("Перепідкл…", "error");
         clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(initWebSocket, 3000);
+        reconnectTimer = setTimeout(() => initWebSocket(initData), 3000);
     };
 
     ws.onerror = () => {
@@ -88,7 +188,7 @@ let noticeTimer = null;
 function showNotice(text, isSuccess) {
     const banner = document.getElementById("notice-banner");
     banner.textContent = text;
-    banner.style.background = isSuccess ? "#27ae60" : "#c0392b";
+    banner.style.background = isSuccess ? "rgba(22, 163, 74, 0.94)" : "rgba(225, 29, 72, 0.94)";
     banner.classList.remove("hidden");
     if (tg?.HapticFeedback) {
         tg.HapticFeedback.notificationOccurred(isSuccess ? "success" : "error");
@@ -96,19 +196,20 @@ function showNotice(text, isSuccess) {
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
         banner.classList.add("hidden");
-    }, 3500);
+    }, 3200);
 }
 
 function renderTableState(data) {
     currentTable = data;
 
-    // 1. Header blinds, pot & action summary
+    // 1. Header blinds, pot & action feed
     if (data.small_blind && data.big_blind) {
         document.getElementById("blind-info").textContent =
-            `Блайнди: ${data.small_blind}/${data.big_blind}`;
+            `${data.small_blind} / ${data.big_blind}`;
     }
     document.getElementById("pot-amount").textContent = data.pot ?? 0;
-    document.getElementById("action-summary").textContent = data.last_action || "Очікування гравців...";
+    document.getElementById("action-summary").textContent =
+        data.last_action || "Сідай за стіл і тисни «Роздати карти»";
 
     // 2. Community Cards
     const ccContainer = document.getElementById("community-cards");
@@ -116,14 +217,13 @@ function renderTableState(data) {
     const community = data.community_cards || [];
     for (let i = 0; i < 5; i++) {
         const cardStr = community[i];
-        const slot = document.createElement("div");
         if (cardStr) {
-            slot.className = `card-slot ${isRedCard(cardStr) ? "red" : "black"}`;
-            slot.textContent = cardStr;
+            ccContainer.appendChild(buildPlayingCardEl(cardStr));
         } else {
+            const slot = document.createElement("div");
             slot.className = "card-slot empty";
+            ccContainer.appendChild(slot);
         }
-        ccContainer.appendChild(slot);
     }
 
     // 3. Winner user IDs for showdown highlight
@@ -141,9 +241,10 @@ function renderTableState(data) {
         if (!seat) {
             seatElem.className = `seat seat-pos-${idx} empty`;
             seatElem.innerHTML = `
-                <div class="seat-avatar">🪑</div>
-                <div class="seat-name">Вільне місце</div>
-                <div class="seat-chips"></div>
+                <div class="seat-empty-pill">
+                    <span class="seat-empty-plus">+</span>
+                    <span>Сісти</span>
+                </div>
             `;
             return;
         }
@@ -155,7 +256,7 @@ function renderTableState(data) {
         const isAllIn = seat.status === "all_in";
         const isMe = seat.user_id === myUserId;
 
-        const classes = [`seat`, `seat-pos-${idx}`];
+        const classes = ["seat", `seat-pos-${idx}`];
         if (isTurn) classes.push("active-turn");
         if (isFolded) classes.push("folded");
         if (isWinner) classes.push("winner");
@@ -165,12 +266,11 @@ function renderTableState(data) {
         const dealerBadge = isDealer ? '<span class="dealer-chip">D</span>' : "";
         const betPill =
             seat.current_bet > 0
-                ? `<div class="seat-bet">${isAllIn ? "ALL-IN " : ""}${seat.current_bet} 🪙</div>`
+                ? `<div class="seat-bet">${isAllIn ? "ALL-IN " : ""}${seat.current_bet}</div>`
                 : isAllIn
                 ? '<div class="seat-bet">ALL-IN</div>'
                 : "";
 
-        // Showdown opponent hole cards
         let miniCardsHtml = "";
         if (!isMe && Array.isArray(seat.hole_cards) && seat.hole_cards.length === 2) {
             const c0 = seat.hole_cards[0];
@@ -184,14 +284,18 @@ function renderTableState(data) {
         }
 
         seatElem.innerHTML = `
-            <div class="seat-avatar-wrap">
-                <div class="seat-avatar">${escapeHtml(seat.display_name.charAt(0).toUpperCase())}</div>
+            <div class="seat-pod">
                 ${dealerBadge}
+                <div class="seat-header">
+                    <div class="seat-avatar">${escapeHtml(seat.display_name.charAt(0).toUpperCase())}</div>
+                    <div class="seat-info">
+                        <div class="seat-name">${escapeHtml(seat.display_name)}</div>
+                        <div class="seat-chips">${seat.chips} 🪙</div>
+                    </div>
+                </div>
+                ${betPill}
+                ${miniCardsHtml}
             </div>
-            <div class="seat-name">${escapeHtml(seat.display_name)}</div>
-            <div class="seat-chips">${seat.chips} 🪙</div>
-            ${betPill}
-            ${miniCardsHtml}
         `;
 
         if (isMe) {
@@ -201,19 +305,14 @@ function renderTableState(data) {
         }
     });
 
-    // 5. Render My Hole Cards & Hand Rank Badge
+    // 5. Render My Hole Cards, Hand Rank & Stack
     const myCardsContainer = document.getElementById("my-cards");
     myCardsContainer.innerHTML = "";
     if (Array.isArray(myHoleCards) && myHoleCards.length === 2) {
-        myHoleCards.forEach((c) => {
-            const cardElem = document.createElement("div");
-            cardElem.className = `my-card ${isRedCard(c) ? "red" : "black"}`;
-            cardElem.textContent = c;
-            myCardsContainer.appendChild(cardElem);
-        });
+        myHoleCards.forEach((c) => myCardsContainer.appendChild(buildPlayingCardEl(c)));
     } else {
         myCardsContainer.innerHTML =
-            '<div class="card-placeholder">🂠</div><div class="card-placeholder">🂠</div>';
+            '<div class="playing-card card-back"></div><div class="playing-card card-back"></div>';
     }
 
     const rankBadge = document.getElementById("hand-rank-badge");
@@ -222,6 +321,14 @@ function renderTableState(data) {
         rankBadge.classList.remove("hidden");
     } else {
         rankBadge.classList.add("hidden");
+    }
+
+    const stackLabel = document.getElementById("my-stack-label");
+    if (iAmSeated) {
+        stackLabel.textContent = `Твій стек: ${myChips} 🪙`;
+        stackLabel.classList.remove("hidden");
+    } else {
+        stackLabel.classList.add("hidden");
     }
 
     // 6. Action Buttons (My turn vs Lobby)
@@ -233,12 +340,12 @@ function renderTableState(data) {
         turnActions.classList.remove("hidden");
         lobbyActions.classList.add("hidden");
 
-        document.getElementById("btn-check").style.display = va.can_check ? "inline-block" : "none";
-        document.getElementById("btn-call").style.display = va.can_call ? "inline-block" : "none";
+        document.getElementById("btn-check").classList.toggle("hidden", !va.can_check);
+        document.getElementById("btn-call").classList.toggle("hidden", !va.can_call);
         if (va.can_call) {
             document.getElementById("btn-call").textContent = `Колл ${va.call_amount}`;
         }
-        document.getElementById("btn-raise").style.display = va.can_raise ? "inline-block" : "none";
+        document.getElementById("btn-raise").classList.toggle("hidden", !va.can_raise);
 
         const slider = document.getElementById("raise-slider");
         const minR = Math.min(va.min_raise, va.max_raise);
@@ -256,15 +363,8 @@ function renderTableState(data) {
         document.getElementById("raise-panel").classList.add("hidden");
         lobbyActions.classList.remove("hidden");
 
-        const btnStand = document.getElementById("btn-stand");
-        btnStand.style.display = iAmSeated ? "inline-block" : "none";
-
-        const btnRebuy = document.getElementById("btn-rebuy");
-        if (iAmSeated && myChips === 0) {
-            btnRebuy.classList.remove("hidden");
-        } else {
-            btnRebuy.classList.add("hidden");
-        }
+        document.getElementById("btn-stand").classList.toggle("hidden", !iAmSeated);
+        document.getElementById("btn-rebuy").classList.toggle("hidden", !(iAmSeated && myChips === 0));
     }
 }
 
@@ -339,4 +439,4 @@ function sendRebuy() {
     ws.send(JSON.stringify({ action: "rebuy" }));
 }
 
-window.addEventListener("DOMContentLoaded", initWebSocket);
+window.addEventListener("DOMContentLoaded", bootstrap);
