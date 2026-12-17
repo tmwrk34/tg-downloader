@@ -27,8 +27,19 @@ class GamesTableManager:
             logger.info("Created new PokerTable for chat_id=%s", chat_id)
         return self._tables[chat_id]
 
+    @property
+    def poker_tables(self) -> dict[int, PokerTable]:
+        return self._tables
+
     def get_poker_table(self, chat_id: int) -> PokerTable | None:
         return self._tables.get(chat_id)
+
+    def reset_poker_table(self, chat_id: int) -> tuple[PokerTable, int]:
+        """Reset an existing table in-place (preserving active WS references) or create a fresh one."""
+        table = self.get_or_create_poker_table(chat_id)
+        removed = table.reset_table()
+        logger.info("Reset PokerTable for chat_id=%s (removed %d players)", chat_id, removed)
+        return table, removed
 
     def close_table(self, chat_id: int) -> bool:
         table = self._tables.pop(chat_id, None)

@@ -188,6 +188,26 @@ class PokerTable:
         )
         return True, "Готовность отменена.", False
 
+    def reset_table(self) -> int:
+        """Completely clear all seats and reset the table back to WAITING state.
+        Returns the number of players removed from the table.
+        """
+        self._cancel_turn_timer()
+        removed = sum(1 for s in self.seats if s is not None)
+        self.deck.reset()
+        self.community_cards = []
+        self.seats = [None] * self.config.max_seats
+        self.stage = GameStage.WAITING
+        self.dealer_seat = 0
+        self.current_turn_seat = None
+        self.turn_deadline = None
+        self.highest_bet = 0
+        self.min_raise_step = self.config.big_blind
+        self.pot = 0
+        self.winners = []
+        self.last_action_desc = "Стол сброшен. Ожидание игроков."
+        return removed
+
     # -------------------------------------------------------------------------
     # Game Loop & Hand Start
     # -------------------------------------------------------------------------

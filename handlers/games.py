@@ -157,9 +157,49 @@ async def games_hub_handler(message: Message, bot: Bot) -> None:
     await safe_reply(message, text, reply_markup=kb, parse_mode="HTML")
 
 
+_RESET_SUBCOMMANDS = {"reset", "clear", "сброс", "скинути", "очистити", "очистить"}
+
+
+async def _broadcast_poker_state(table) -> None:
+    try:
+        web_server = getattr(bot, "games_web_server", None)
+        if web_server:
+            await web_server.broadcast_table_state(table)
+    except Exception:
+        pass
+
+
+async def _perform_poker_reset(message: Message, active_bot: Bot) -> None:
+    chat_id = message.chat.id
+    table, removed = games_manager.reset_poker_table(chat_id)
+    await _broadcast_poker_state(table)
+
+    bot_username = await _resolve_bot_username(active_bot)
+    is_private = message.chat.type == "private"
+    kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
+    removed_note = f" (освобождено мест: {removed})" if removed > 0 else " (стол уже был пуст)"
+    await safe_reply(
+        message,
+        f"🔄 <b>Покерная комната сброшена{removed_note}.</b>\nМожно заходить заново:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("poker_reset", "reset_poker", "покер_сброс", "сброс_покера"))
+async def poker_reset_handler(message: Message, bot: Bot) -> None:
+    """Reset the poker room for this chat, kicking all seated players and clearing the table."""
+    await _perform_poker_reset(message, bot)
+
+
 @games_router.message(Command("poker", "холдем", "покер"))
 async def poker_table_handler(message: Message, bot: Bot) -> None:
-    """Open or create a poker table in this chat."""
+    """Open or create a poker table in this chat (or reset via `/poker reset`)."""
+    raw_parts = (message.text or "").strip().split(maxsplit=1)
+    if len(raw_parts) > 1 and raw_parts[1].strip().lower() in _RESET_SUBCOMMANDS:
+        await _perform_poker_reset(message, bot)
+        return
+
     chat_id = message.chat.id
     games_manager.get_or_create_poker_table(chat_id)
 
