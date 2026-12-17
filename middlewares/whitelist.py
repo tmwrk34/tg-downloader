@@ -33,7 +33,15 @@ class WhitelistMiddleware(BaseMiddleware):
         arg = parts[1].strip()
         if cmd != "/start":
             return False
-        for prefix in ("poker_", "casino_", "roulette_", "blackjack_", "mines_"):
+        for prefix in (
+            "poker_",
+            "casino_",
+            "roulette_",
+            "blackjack_",
+            "mines_",
+            "crash_",
+            "plinko_",
+        ):
             if arg.startswith(prefix):
                 try:
                     target_chat_id = int(arg[len(prefix) :])

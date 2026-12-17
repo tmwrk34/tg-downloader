@@ -4,9 +4,11 @@ Tavern Games & Texas Hold'em exports.
 
 from services.games.auth import ValidatedWebUser, validate_telegram_init_data
 from services.games.blackjack import BlackjackSession, hand_value, is_natural_blackjack
+from services.games.crash import CrashHistory, CrashSession, generate_crash_point
 from services.games.economy import CasinoEconomyService, LeaderboardEntry, WalletProfile
 from services.games.manager import GamesTableManager, PokerRoomMeta, games_manager
 from services.games.mines import MinesSession, compute_mines_multiplier
+from services.games.plinko import PLINKO_MULTIPLIERS, drop_plinko_ball
 from services.games.poker.cards import Card, Deck, Rank, Suit
 from services.games.poker.engine import PokerTable
 from services.games.poker.evaluator import HandEvaluation, HandRank, evaluate_hand
@@ -32,7 +34,10 @@ __all__ = [
     "BlackjackSession",
     "Card",
     "CasinoEconomyService",
+    "CrashHistory",
+    "CrashSession",
     "Deck",
+    "PLINKO_MULTIPLIERS",
     "GameStage",
     "GamesTableManager",
     "GamesWebServer",
@@ -55,8 +60,10 @@ __all__ = [
     "WalletProfile",
     "calculate_pots",
     "compute_mines_multiplier",
+    "drop_plinko_ball",
     "evaluate_hand",
     "games_manager",
+    "generate_crash_point",
     "hand_value",
     "is_natural_blackjack",
     "parse_and_validate_bets",

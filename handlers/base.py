@@ -95,6 +95,8 @@ async def cmd_start(
         ("roulette_", "roulette"),
         ("blackjack_", "blackjack"),
         ("mines_", "mines"),
+        ("crash_", "crash"),
+        ("plinko_", "plinko"),
     ):
         if start_arg.startswith(prefix):
             deeplink_mode = mode_name
@@ -111,13 +113,15 @@ async def cmd_start(
         if (not allowed or target_chat_id in allowed) and public_url:
             webapp_url = (
                 f"{public_url.rstrip('/')}/poker/index.html"
-                f"?v=11&mode={deeplink_mode}&chat_id={target_chat_id}"
+                f"?v=12&mode={deeplink_mode}&chat_id={target_chat_id}"
             )
             btn_label = {
                 "poker": "🃏 Открыть покер",
                 "roulette": "🎡 Открыть рулетку",
                 "blackjack": "🂡 Открыть Блекджек 21",
                 "mines": "💣 Открыть Мины 5×5",
+                "crash": "🚀 Открыть Краш Ракету",
+                "plinko": "🔻 Открыть Плинко",
                 "hub": "🎰 Открыть Казино Таверны",
             }[deeplink_mode]
             prompt_html = {
@@ -125,6 +129,8 @@ async def cmd_start(
                 "roulette": "🎡 <b>Европейская рулетка готова!</b>\nНажми кнопку ниже, чтобы сделать ставки:",
                 "blackjack": "🂡 <b>Стол Блекджека (21) готов!</b>\nНажми кнопку ниже, чтобы сыграть против дилера:",
                 "mines": "💣 <b>Поле Мины 5×5 готово!</b>\nНажми кнопку ниже, чтобы испытать удачу:",
+                "crash": "🚀 <b>Краш Ракета на старте!</b>\nНажми кнопку ниже, чтобы запустить полёт:",
+                "plinko": "🔻 <b>Пирамида Плинко готова!</b>\nНажми кнопку ниже, чтобы бросать шары:",
                 "hub": "🎰 <b>Казино Таверны открыто!</b>\nНажми кнопку ниже, чтобы выбрать игру и посмотреть рейтинг:",
             }[deeplink_mode]
             kb = InlineKeyboardMarkup(

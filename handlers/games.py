@@ -25,7 +25,7 @@ from utils.responses import safe_reply
 logger = logging.getLogger(__name__)
 
 games_router = Router(name="games")
-WEBAPP_ASSET_VERSION = "11"
+WEBAPP_ASSET_VERSION = "12"
 
 
 def _get_webapp_public_url() -> str | None:
@@ -75,6 +75,8 @@ def _build_casino_keyboard(
         "roulette": ("🎡 Открыть рулетку", "🎡 Открыть рулетку в боте"),
         "blackjack": ("🂡 Открыть Блекджек 21", "🂡 Открыть Блекджек в боте"),
         "mines": ("💣 Открыть Мины 5×5", "💣 Открыть Мины в боте"),
+        "crash": ("🚀 Открыть Краш Ракету", "🚀 Открыть Краш в боте"),
+        "plinko": ("🔻 Открыть Плинко", "🔻 Открыть Плинко в боте"),
     }
     direct_label, dm_label = labels.get(mode, labels["hub"])
     start_prefix = {
@@ -83,6 +85,8 @@ def _build_casino_keyboard(
         "roulette": "roulette_",
         "blackjack": "blackjack_",
         "mines": "mines_",
+        "crash": "crash_",
+        "plinko": "plinko_",
     }.get(mode, "casino_")
     startapp_param = f"{mode}_chat_{chat_id}" if mode != "hub" else f"chat_{chat_id}"
 
@@ -288,6 +292,8 @@ async def games_hub_handler(message: Message, bot: Bot, is_admin: bool = False) 
         "• 🎡 <b>Европейская Рулетка:</b> 0–36, общий стол с дилером (<code>/roulette</code>)\n"
         "• 🂡 <b>Блекджек 21:</b> против дилера, 3:2 и удвоение (<code>/blackjack</code>)\n"
         "• 💣 <b>Мины 5×5:</b> алмазы и растущий множитель (<code>/mines</code>)\n"
+        "• 🚀 <b>Краш Ракета:</b> до 100×, забери до взрыва (<code>/crash</code>)\n"
+        "• 🔻 <b>Плинко:</b> 12 рядов пинов, до 55× (<code>/plinko</code>)\n"
         "• 🎲 <b>Тавернные кости:</b> броски в чате (<code>/roll 2d20</code>)"
     )
     await safe_reply(message, text, reply_markup=kb, parse_mode="HTML")
@@ -334,6 +340,36 @@ async def mines_handler(message: Message, bot: Bot) -> None:
     await safe_reply(
         message,
         "💣 <b>Мины 5×5</b>\nОткрывай алмазы 💎, расти множитель и забирай выигрыш в любой момент:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("crash", "краш", "ракета"))
+async def crash_handler(message: Message, bot: Bot) -> None:
+    """Launch Crash Rocket Mini App directly."""
+    chat_id = message.chat.id
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="crash", is_private=is_private)
+    await safe_reply(
+        message,
+        "🚀 <b>Краш Ракета</b>\nМножитель растёт до 100× — успей забрать выигрыш до взрыва:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("plinko", "плинко", "плінко"))
+async def plinko_handler(message: Message, bot: Bot) -> None:
+    """Launch Plinko Pyramid Mini App directly."""
+    chat_id = message.chat.id
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="plinko", is_private=is_private)
+    await safe_reply(
+        message,
+        "🔻 <b>Плинко (12 рядов)</b>\nВыбирай риск (до 55×) и бросай шарики по пирамиде:",
         reply_markup=kb,
         parse_mode="HTML",
     )

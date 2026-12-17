@@ -352,3 +352,38 @@ async def test_economy_admin_give_set_and_season_reset(tmp_path: Path):
         assert prof.games_played == 0
     finally:
         eco.close()
+
+
+def test_crash_engine_cashout_and_explosion():
+    from services.games.crash import CrashSession, elapsed_for_multiplier
+
+    t0 = 1000.0
+    sess = CrashSession.create(user_id=1, chat_id=-10, bet=100, forced_crash_point=3.50, now_ts=t0)
+    # Cash out cleanly at 2.00x before 3.50x crash
+    t_2x = t0 + elapsed_for_multiplier(2.00)
+    ok, state = sess.try_cashout(now_ts=t_2x)
+    assert ok is True and state == "cashed_out"
+    assert sess.payout == 200
+
+    # Too late -> crashes at 3.50x with 0 payout
+    sess2 = CrashSession.create(user_id=1, chat_id=-10, bet=100, forced_crash_point=2.00, now_ts=t0)
+    t_late = t0 + elapsed_for_multiplier(2.50)
+    ok2, state2 = sess2.try_cashout(now_ts=t_late)
+    assert ok2 is True and state2 == "crashed"
+    assert sess2.payout == 0
+
+
+def test_plinko_engine_path_and_multipliers():
+    from services.games.plinko import PLINKO_MULTIPLIERS, drop_plinko_ball
+
+    # All-right path (12 rights -> bucket 12 -> outer jackpot 55x on high risk!)
+    res = drop_plinko_ball(bet=10, risk="high", forced_path=[1] * 12)
+    assert res["bucket"] == 12
+    assert res["multiplier"] == PLINKO_MULTIPLIERS["high"][12]
+    assert res["payout"] == 550
+
+    # Center path (6 lefts, 6 rights -> bucket 6 -> 0.5x on low risk)
+    res_mid = drop_plinko_ball(bet=100, risk="low", forced_path=[0, 1] * 6)
+    assert res_mid["bucket"] == 6
+    assert res_mid["multiplier"] == 0.5
+    assert res_mid["payout"] == 50

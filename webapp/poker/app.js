@@ -1,4 +1,4 @@
-// Telegram WebApp Tavern Casino Client Entrypoint (v11 • Hold'em + Roulette + Blackjack + Mines)
+// Telegram WebApp Tavern Casino Client Entrypoint (v12 • 6-Game Casino + AAA Blackjack FX)
 
 import {
     initBlackjackController,
@@ -7,14 +7,25 @@ import {
     sendBlackjackAction,
     setBlackjackBet,
     startBlackjackHand,
-} from "./js/blackjack.js?v=11";
+} from "./js/blackjack.js?v=12";
+import {
+    cashoutCrash,
+    drawCrashCanvas,
+    initCrashController,
+    loadCrashHistory,
+    renderCrashUI,
+    setCrashAuto,
+    setCrashBet,
+    startCrashFlight,
+    stopCrashLoops,
+} from "./js/crash.js?v=12";
 import {
     animatePotCounter,
     haptic,
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=11";
+} from "./js/fx.js?v=12";
 import {
     createCustomPokerRoom,
     getWalletBalance,
@@ -25,14 +36,14 @@ import {
     rerenderHubTranslations,
     selectBlindsPreset,
     setLocalWalletBalance,
-} from "./js/hub.js?v=11";
+} from "./js/hub.js?v=12";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=11";
+} from "./js/i18n.js?v=12";
 import {
     cashoutMines,
     initMinesController,
@@ -42,7 +53,16 @@ import {
     setMinesCount,
     startMinesGame,
     tapMinesTile,
-} from "./js/mines.js?v=11";
+} from "./js/mines.js?v=12";
+import {
+    drawPlinkoCanvas,
+    dropPlinko,
+    initPlinkoController,
+    renderPlinkoUI,
+    setPlinkoBet,
+    setPlinkoRisk,
+    stopPlinkoLoop,
+} from "./js/plinko.js?v=12";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -52,7 +72,7 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=11";
+} from "./js/raise.js?v=12";
 import {
     clearRouletteBets,
     connectRouletteWs,
@@ -71,8 +91,8 @@ import {
     spinRoulette,
     tapRouletteNumber,
     undoRouletteBet,
-} from "./js/roulette.js?v=11";
-import { syncTurnTimer } from "./js/timer.js?v=11";
+} from "./js/roulette.js?v=12";
+import { syncTurnTimer } from "./js/timer.js?v=12";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -151,7 +171,9 @@ function resolveInitialChatId() {
     if (fromQuery) return fromQuery;
 
     const startApp = tg?.initDataUnsafe?.start_param || "";
-    const match = startApp.match(/(?:poker_|roulette_|blackjack_|mines_|hub_|casino_)?chat_(-?\d+)/);
+    const match = startApp.match(
+        /(?:poker_|roulette_|blackjack_|mines_|crash_|plinko_|hub_|casino_)?chat_(-?\d+)/
+    );
     if (match) {
         return match[1];
     }
@@ -164,13 +186,15 @@ function resolveInitialChatId() {
 function resolveInitialMode() {
     const urlParams = new URLSearchParams(window.location.search);
     const fromQuery = (urlParams.get("mode") || "").toLowerCase();
-    if (["roulette", "poker", "blackjack", "mines", "hub"].includes(fromQuery)) {
+    if (["roulette", "poker", "blackjack", "mines", "crash", "plinko", "hub"].includes(fromQuery)) {
         return fromQuery;
     }
     const startApp = (tg?.initDataUnsafe?.start_param || "").toLowerCase();
     if (startApp.startsWith("roulette_")) return "roulette";
     if (startApp.startsWith("blackjack_")) return "blackjack";
     if (startApp.startsWith("mines_")) return "mines";
+    if (startApp.startsWith("crash_")) return "crash";
+    if (startApp.startsWith("plinko_")) return "plinko";
     if (startApp.startsWith("poker_")) return "poker";
     return "hub";
 }
@@ -184,6 +208,8 @@ function showView(viewName) {
         roulette: "view-roulette",
         blackjack: "view-blackjack",
         mines: "view-mines",
+        crash: "view-crash",
+        plinko: "view-plinko",
     };
     Object.entries(screens).forEach(([key, id]) => {
         const el = document.getElementById(id);
@@ -203,6 +229,8 @@ function disconnectPokerWs() {
 async function openHub() {
     disconnectPokerWs();
     disconnectRouletteWs();
+    stopCrashLoops();
+    stopPlinkoLoop();
     showView("hub");
     await Promise.all([loadCasinoProfile(), loadLeaderboard()]);
 }
@@ -210,12 +238,16 @@ async function openHub() {
 async function openPokerLobby() {
     disconnectPokerWs();
     disconnectRouletteWs();
+    stopCrashLoops();
+    stopPlinkoLoop();
     showView("poker_lobby");
     await Promise.all([loadCasinoProfile(), loadPokerRooms()]);
 }
 
 async function openRoulette() {
     disconnectPokerWs();
+    stopCrashLoops();
+    stopPlinkoLoop();
     showView("roulette");
     await Promise.all([loadCasinoProfile(), loadRouletteHistory()]);
     connectRouletteWs();
@@ -225,6 +257,8 @@ async function openRoulette() {
 async function openBlackjack() {
     disconnectPokerWs();
     disconnectRouletteWs();
+    stopCrashLoops();
+    stopPlinkoLoop();
     showView("blackjack");
     await Promise.all([loadCasinoProfile(), loadBlackjackState()]);
 }
@@ -232,8 +266,30 @@ async function openBlackjack() {
 async function openMines() {
     disconnectPokerWs();
     disconnectRouletteWs();
+    stopCrashLoops();
+    stopPlinkoLoop();
     showView("mines");
     await Promise.all([loadCasinoProfile(), loadMinesState()]);
+}
+
+async function openCrash() {
+    disconnectPokerWs();
+    disconnectRouletteWs();
+    stopPlinkoLoop();
+    showView("crash");
+    await Promise.all([loadCasinoProfile(), loadCrashHistory()]);
+    renderCrashUI();
+    requestAnimationFrame(() => drawCrashCanvas());
+}
+
+async function openPlinko() {
+    disconnectPokerWs();
+    disconnectRouletteWs();
+    stopCrashLoops();
+    showView("plinko");
+    await loadCasinoProfile();
+    renderPlinkoUI();
+    requestAnimationFrame(() => drawPlinkoCanvas());
 }
 
 function joinPokerRoom(roomId, roomName) {
@@ -694,6 +750,8 @@ function toggleLanguage() {
         rerenderRouletteTranslations();
         renderBlackjackUI();
         renderMinesUI();
+        renderCrashUI();
+        renderPlinkoUI();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
         if (currentTable) renderTableState(currentTable);
     });
@@ -730,12 +788,30 @@ async function bootstrap() {
         showNotice,
         onRoundComplete: () => loadLeaderboard(),
     });
+    initCrashController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        getBalance: getWalletBalance,
+        setBalance: setLocalWalletBalance,
+        showNotice,
+        onRoundComplete: () => loadLeaderboard(),
+    });
+    initPlinkoController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        getBalance: getWalletBalance,
+        setBalance: setLocalWalletBalance,
+        showNotice,
+        onDropComplete: () => loadLeaderboard(),
+    });
 
     applyStaticTranslations(() => {
         rerenderHubTranslations();
         rerenderRouletteTranslations();
         renderBlackjackUI();
         renderMinesUI();
+        renderCrashUI();
+        renderPlinkoUI();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
     });
 
@@ -797,6 +873,10 @@ async function bootstrap() {
         await openBlackjack();
     } else if (mode === "mines") {
         await openMines();
+    } else if (mode === "crash") {
+        await openCrash();
+    } else if (mode === "plinko") {
+        await openPlinko();
     } else if (mode === "poker") {
         await openPokerLobby();
     } else {
@@ -817,6 +897,8 @@ Object.assign(window, {
     openRoulette,
     openBlackjack,
     openMines,
+    openCrash,
+    openPlinko,
     joinPokerRoom,
     leavePokerTableToLobby,
     refreshPokerRooms,
@@ -854,6 +936,13 @@ Object.assign(window, {
     minesStart: startMinesGame,
     minesTapTile: tapMinesTile,
     minesCashout: cashoutMines,
+    crashSetBet: setCrashBet,
+    crashSetAuto: setCrashAuto,
+    crashStart: startCrashFlight,
+    crashCashout: cashoutCrash,
+    plinkoSetBet: setPlinkoBet,
+    plinkoSetRisk: setPlinkoRisk,
+    plinkoDrop: dropPlinko,
 });
 
 window.addEventListener("DOMContentLoaded", bootstrap);

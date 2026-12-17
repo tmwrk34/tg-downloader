@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Tavern Casino • Poker & Roulette</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=11">
+    <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
     <div id="app">
@@ -97,6 +97,28 @@
                         <div id="mode-mines-title" class="mode-title">Мины 5×5</div>
                         <div id="mode-mines-desc" class="mode-desc">Открывай алмазы 💎, расти множитель и забирай куш</div>
                         <div id="mode-mines-cta" class="mode-cta">Играть →</div>
+                    </button>
+
+                    <button type="button" class="mode-card mode-crash" onclick="openCrash()">
+                        <div class="mode-card-bg" aria-hidden="true">100×</div>
+                        <div class="mode-card-head">
+                            <span class="mode-icon">🚀</span>
+                            <span class="mode-pill gold">100×</span>
+                        </div>
+                        <div id="mode-crash-title" class="mode-title">Краш Ракета</div>
+                        <div id="mode-crash-desc" class="mode-desc">Множитель до 100× • Успей забрать до взрыва!</div>
+                        <div id="mode-crash-cta" class="mode-cta">Играть →</div>
+                    </button>
+
+                    <button type="button" class="mode-card mode-plinko" onclick="openPlinko()">
+                        <div class="mode-card-bg" aria-hidden="true">•••</div>
+                        <div class="mode-card-head">
+                            <span class="mode-icon">🔻</span>
+                            <span class="mode-pill gold">55×</span>
+                        </div>
+                        <div id="mode-plinko-title" class="mode-title">Плинко 55×</div>
+                        <div id="mode-plinko-desc" class="mode-desc">12 рядов пинов • Физика шариков и выбор риска</div>
+                        <div id="mode-plinko-cta" class="mode-cta">Играть →</div>
                     </button>
                 </div>
 
@@ -448,7 +470,15 @@
             </header>
 
             <main class="bj-arena">
-                <div class="bj-felt">
+                <div id="bj-felt" class="bj-felt">
+                    <div id="bj-fx-layer" class="fx-layer" aria-hidden="true"></div>
+                    <!-- Decorative Card Shoe in Top-Right -->
+                    <div class="bj-shoe" aria-hidden="true">
+                        <div class="bj-shoe-card"></div>
+                        <div class="bj-shoe-card"></div>
+                        <div class="bj-shoe-card"></div>
+                    </div>
+
                     <div class="bj-zone">
                         <div class="bj-zone-head">
                             <span id="bj-dealer-label" class="bj-zone-label">Дилер</span>
@@ -457,7 +487,13 @@
                         <div id="bj-dealer-cards" class="bj-cards-row"></div>
                     </div>
 
-                    <div id="bj-result-banner" class="bj-result-banner hidden"></div>
+                    <div class="bj-center-stage">
+                        <div class="bj-table-arc" aria-hidden="true">BLACKJACK PAYS 3 TO 2 · DEALER STANDS ON 17</div>
+                        <div class="bj-bet-circle">
+                            <span id="bj-bet-chip" class="bj-bet-chip hidden">50 🪙</span>
+                        </div>
+                        <div id="bj-result-banner" class="bj-result-banner hidden"></div>
+                    </div>
 
                     <div class="bj-zone">
                         <div class="bj-zone-head">
@@ -546,8 +582,106 @@
                 </div>
             </footer>
         </section>
+        <!-- =============================================================== -->
+        <!-- VIEW 7: CRASH (TAVERN ROCKET)                                   -->
+        <!-- =============================================================== -->
+        <section id="view-crash" class="view-screen hidden">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="crash-back-btn" type="button" class="nav-back-btn" onclick="openHub()">← Хаб</button>
+                    <span id="crash-brand-title" class="brand-title">Краш Ракета</span>
+                </div>
+                <div class="topbar-right">
+                    <span class="wallet-pill">🪙 <span class="wallet-amount">1 000</span></span>
+                    <button class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                </div>
+            </header>
+
+            <div class="scroll-body crash-body">
+                <div id="crash-history" class="rl-history"></div>
+
+                <div class="crash-stage">
+                    <canvas id="crash-canvas" class="crash-canvas"></canvas>
+                    <div class="crash-overlay-text">
+                        <div id="crash-mult-readout" class="crash-mult-readout idle">1.00×</div>
+                        <div id="crash-sub-readout" class="crash-sub-readout">Нажми «Запуск» — забери куш до взрыва!</div>
+                    </div>
+                </div>
+            </div>
+
+            <footer class="dock crash-dock">
+                <div id="crash-fly-controls" class="hidden">
+                    <button id="crash-cashout-btn" type="button" class="btn btn-deal rl-spin-btn mines-cashout-btn" onclick="crashCashout()">💰 Забрать</button>
+                </div>
+
+                <div id="crash-setup-controls" class="mines-setup">
+                    <div class="mines-cnt-row">
+                        <span id="crash-auto-label" class="mines-cnt-lbl">Автовывод</span>
+                        <div class="mines-cnt-pills">
+                            <button id="crash-auto-off" type="button" class="mines-cnt-btn crash-auto-btn active" data-auto="" onclick="crashSetAuto(null)">Выкл</button>
+                            <button type="button" class="mines-cnt-btn crash-auto-btn" data-auto="1.5" onclick="crashSetAuto(1.5)">1.5×</button>
+                            <button type="button" class="mines-cnt-btn crash-auto-btn" data-auto="2" onclick="crashSetAuto(2)">2×</button>
+                            <button type="button" class="mines-cnt-btn crash-auto-btn" data-auto="3" onclick="crashSetAuto(3)">3×</button>
+                            <button type="button" class="mines-cnt-btn crash-auto-btn" data-auto="5" onclick="crashSetAuto(5)">5×</button>
+                        </div>
+                    </div>
+                    <div class="rl-chip-rack">
+                        <button type="button" class="rl-chip-btn crash-chip-btn c10" data-bet="10" onclick="crashSetBet(10)">10</button>
+                        <button type="button" class="rl-chip-btn crash-chip-btn c25" data-bet="25" onclick="crashSetBet(25)">25</button>
+                        <button type="button" class="rl-chip-btn crash-chip-btn c50 active" data-bet="50" onclick="crashSetBet(50)">50</button>
+                        <button type="button" class="rl-chip-btn crash-chip-btn c100" data-bet="100" onclick="crashSetBet(100)">100</button>
+                        <button type="button" class="rl-chip-btn crash-chip-btn c500" data-bet="500" onclick="crashSetBet(500)">500</button>
+                    </div>
+                    <button id="crash-launch-btn" type="button" class="btn btn-deal rl-spin-btn" onclick="crashStart()">🚀 Запуск (50 🪙)</button>
+                </div>
+            </footer>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 8: PLINKO PYRAMID (12-ROW PHYSICS)                         -->
+        <!-- =============================================================== -->
+        <section id="view-plinko" class="view-screen hidden">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="plinko-back-btn" type="button" class="nav-back-btn" onclick="openHub()">← Хаб</button>
+                    <span id="plinko-brand-title" class="brand-title">Плинко</span>
+                </div>
+                <div class="topbar-right">
+                    <span class="wallet-pill">🪙 <span class="wallet-amount">1 000</span></span>
+                    <button class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                </div>
+            </header>
+
+            <div class="scroll-body plinko-body">
+                <div class="plinko-board-wrap">
+                    <canvas id="plinko-canvas" class="plinko-canvas"></canvas>
+                    <div id="plinko-buckets" class="plinko-buckets"></div>
+                </div>
+            </div>
+
+            <footer class="dock plinko-dock">
+                <div class="mines-setup">
+                    <div class="mines-cnt-row">
+                        <span id="plinko-risk-label" class="mines-cnt-lbl">Риск</span>
+                        <div class="mines-cnt-pills">
+                            <button id="plinko-risk-low" type="button" class="mines-cnt-btn plinko-risk-btn" data-risk="low" onclick="plinkoSetRisk('low')">Низкий</button>
+                            <button id="plinko-risk-med" type="button" class="mines-cnt-btn plinko-risk-btn active" data-risk="medium" onclick="plinkoSetRisk('medium')">Средний</button>
+                            <button id="plinko-risk-high" type="button" class="mines-cnt-btn plinko-risk-btn" data-risk="high" onclick="plinkoSetRisk('high')">Высокий</button>
+                        </div>
+                    </div>
+                    <div class="rl-chip-rack">
+                        <button type="button" class="rl-chip-btn plinko-chip-btn c10" data-bet="10" onclick="plinkoSetBet(10)">10</button>
+                        <button type="button" class="rl-chip-btn plinko-chip-btn c25 active" data-bet="25" onclick="plinkoSetBet(25)">25</button>
+                        <button type="button" class="rl-chip-btn plinko-chip-btn c50" data-bet="50" onclick="plinkoSetBet(50)">50</button>
+                        <button type="button" class="rl-chip-btn plinko-chip-btn c100" data-bet="100" onclick="plinkoSetBet(100)">100</button>
+                        <button type="button" class="rl-chip-btn plinko-chip-btn c500" data-bet="500" onclick="plinkoSetBet(500)">500</button>
+                    </div>
+                    <button id="plinko-drop-btn" type="button" class="btn btn-deal rl-spin-btn" onclick="plinkoDrop()">🔻 Бросить шар (25 🪙)</button>
+                </div>
+            </footer>
+        </section>
     </div>
 
-    <script type="module" src="app.js?v=11"></script>
+    <script type="module" src="app.js?v=12"></script>
 </body>
 </html>

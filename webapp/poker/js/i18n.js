@@ -36,6 +36,27 @@ export const I18N = {
         modeBlackjackDesc: "Против дилера • 3:2 за Blackjack, удвоение 2×",
         modeMinesTitle: "Мины 5×5",
         modeMinesDesc: "Открывай алмазы 💎, расти множитель и забирай куш",
+        modeCrashTitle: "Краш Ракета",
+        modeCrashDesc: "Множитель до 100× • Успей забрать до взрыва!",
+        modePlinkoTitle: "Плинко 55×",
+        modePlinkoDesc: "12 рядов пинов • Физика шариков и выбор риска",
+        crashBrand: "Краш Ракета",
+        crashAutoLabel: "Автовывод",
+        crashAutoOff: "Выкл",
+        crashLaunchBtn: (bet) => `Запуск (${bet} 🪙)`,
+        crashCashoutBtn: (pot, mult) => `💰 Забрать ${pot} 🪙 (${mult.toFixed(2)}×)`,
+        crashWin: (pay, m) => `🚀 Успели на ${m.toFixed(2)}×! Выплата ${pay} 🪙`,
+        crashBoom: (m, bet) => `💥 Ракета взорвалась на ${m.toFixed(2)}× · −${bet} 🪙`,
+        crashStatusIdle: "Нажми «Запуск» — забери куш до взрыва!",
+        crashStatusFlying: "Ракета набирает высоту…",
+        crashStatusBoom: (m) => `💥 CRASHED @ ${Number(m).toFixed(2)}×`,
+        crashStatusWon: (m, cp) => `✅ Забрали @ ${Number(m).toFixed(2)}× (взрыв: ${Number(cp).toFixed(2)}×)`,
+        plinkoBrand: "Плинко",
+        plinkoRiskLabel: "Риск",
+        plinkoRiskLow: "Низкий",
+        plinkoRiskMed: "Средний",
+        plinkoRiskHigh: "Высокий",
+        plinkoDropBtn: (bet) => `Бросить шар (${bet} 🪙)`,
         bjBrand: "Блекджек 21",
         bjDealer: "Дилер",
         bjPlayer: "Вы",
@@ -158,6 +179,27 @@ export const I18N = {
         modeBlackjackDesc: "Beat the dealer • 3:2 Blackjack, Hit, Stand, Double",
         modeMinesTitle: "Mines 5×5",
         modeMinesDesc: "Reveal diamonds 💎, build multiplier & cash out",
+        modeCrashTitle: "Crash Rocket",
+        modeCrashDesc: "Up to 100× curve • Cash out before explosion!",
+        modePlinkoTitle: "Plinko 55×",
+        modePlinkoDesc: "12-row pyramid • Live physics ball drops & risk",
+        crashBrand: "Crash Rocket",
+        crashAutoLabel: "Auto Cashout",
+        crashAutoOff: "Off",
+        crashLaunchBtn: (bet) => `Launch (${bet} 🪙)`,
+        crashCashoutBtn: (pot, mult) => `💰 Cash Out ${pot} 🪙 (${mult.toFixed(2)}×)`,
+        crashWin: (pay, m) => `🚀 Cashed out at ${m.toFixed(2)}×! Paid ${pay} 🪙`,
+        crashBoom: (m, bet) => `💥 Crashed at ${m.toFixed(2)}× · −${bet} 🪙`,
+        crashStatusIdle: "Press Launch — cash out before the crash!",
+        crashStatusFlying: "Rocket climbing…",
+        crashStatusBoom: (m) => `💥 CRASHED @ ${Number(m).toFixed(2)}×`,
+        crashStatusWon: (m, cp) => `✅ Cashed @ ${Number(m).toFixed(2)}× (crash: ${Number(cp).toFixed(2)}×)`,
+        plinkoBrand: "Plinko",
+        plinkoRiskLabel: "Risk",
+        plinkoRiskLow: "Low",
+        plinkoRiskMed: "Medium",
+        plinkoRiskHigh: "High",
+        plinkoDropBtn: (bet) => `Drop Ball (${bet} 🪙)`,
         bjBrand: "Blackjack 21",
         bjDealer: "Dealer",
         bjPlayer: "You",
@@ -307,7 +349,27 @@ export function applyStaticTranslations(onAfterApply) {
     setText("mode-mines-title", t("modeMinesTitle"));
     setText("mode-mines-desc", t("modeMinesDesc"));
     setText("mode-mines-cta", t("playBtn"));
+    setText("mode-crash-title", t("modeCrashTitle"));
+    setText("mode-crash-desc", t("modeCrashDesc"));
+    setText("mode-crash-cta", t("playBtn"));
+    setText("mode-plinko-title", t("modePlinkoTitle"));
+    setText("mode-plinko-desc", t("modePlinkoDesc"));
+    setText("mode-plinko-cta", t("playBtn"));
     setText("hub-leaderboard-title", t("leaderboardTitle"));
+
+    // Crash
+    setText("crash-brand-title", t("crashBrand"));
+    setText("crash-back-btn", t("backToHub"));
+    setText("crash-auto-label", t("crashAutoLabel"));
+    setText("crash-auto-off", t("crashAutoOff"));
+
+    // Plinko
+    setText("plinko-brand-title", t("plinkoBrand"));
+    setText("plinko-back-btn", t("backToHub"));
+    setText("plinko-risk-label", t("plinkoRiskLabel"));
+    setText("plinko-risk-low", t("plinkoRiskLow"));
+    setText("plinko-risk-med", t("plinkoRiskMed"));
+    setText("plinko-risk-high", t("plinkoRiskHigh"));
 
     // Blackjack
     setText("bj-brand-title", t("bjBrand"));
