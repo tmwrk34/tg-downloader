@@ -1,7 +1,7 @@
 // Mines (5x5 Grid) Mini-App Client Module (v11)
 
-import { haptic } from "./fx.js?v=13";
-import { t } from "./i18n.js?v=13";
+import { haptic } from "./fx.js?v=14";
+import { t } from "./i18n.js?v=14";
 
 let deps = {
     getInitData: () => "",

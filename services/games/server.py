@@ -35,7 +35,7 @@ from services.games.roulette import (
 logger = logging.getLogger(__name__)
 
 STATIC_WEBAPP_DIR = Path(__file__).resolve().parent.parent.parent / "webapp"
-WEBAPP_ASSET_VERSION = "13"
+WEBAPP_ASSET_VERSION = "14"
 
 
 class GamesWebServer:
@@ -509,8 +509,8 @@ class GamesWebServer:
             bet=bet,
             auto_cashout=auto_val,
         )
-        # Instant 1.00x crash edge case
-        if sess.crash_point <= 1.00:
+        # Instant 0.50x crash edge case
+        if sess.crash_point <= 0.50:
             sess.status = "crashed"
             sess.payout = 0
             hist = self.crash_history.record(chat_id, sess.crash_point)
@@ -952,8 +952,8 @@ class GamesWebServer:
             bet=bet,
             auto_cashout=auto_val,
         )
-        # Instant 1.00x crash edge case
-        if sess.crash_point <= 1.00:
+        # Instant 0.50x crash edge case
+        if sess.crash_point <= 0.50:
             sess.status = "crashed"
             sess.payout = 0
             hist = self.crash_history.record(chat_id, sess.crash_point)

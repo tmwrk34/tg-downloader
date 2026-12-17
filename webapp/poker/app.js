@@ -7,7 +7,7 @@ import {
     sendBlackjackAction,
     setBlackjackBet,
     startBlackjackHand,
-} from "./js/blackjack.js?v=13";
+} from "./js/blackjack.js?v=14";
 import {
     cashoutCrash,
     drawCrashCanvas,
@@ -18,14 +18,14 @@ import {
     setCrashBet,
     startCrashFlight,
     stopCrashLoops,
-} from "./js/crash.js?v=13";
+} from "./js/crash.js?v=14";
 import {
     animatePotCounter,
     haptic,
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=13";
+} from "./js/fx.js?v=14";
 import {
     createCustomPokerRoom,
     getWalletBalance,
@@ -36,14 +36,14 @@ import {
     rerenderHubTranslations,
     selectBlindsPreset,
     setLocalWalletBalance,
-} from "./js/hub.js?v=13";
+} from "./js/hub.js?v=14";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=13";
+} from "./js/i18n.js?v=14";
 import {
     cashoutMines,
     initMinesController,
@@ -53,7 +53,7 @@ import {
     setMinesCount,
     startMinesGame,
     tapMinesTile,
-} from "./js/mines.js?v=13";
+} from "./js/mines.js?v=14";
 import {
     drawPlinkoCanvas,
     dropPlinko,
@@ -62,7 +62,7 @@ import {
     setPlinkoBet,
     setPlinkoRisk,
     stopPlinkoLoop,
-} from "./js/plinko.js?v=13";
+} from "./js/plinko.js?v=14";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -72,7 +72,7 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=13";
+} from "./js/raise.js?v=14";
 import {
     clearRouletteBets,
     connectRouletteWs,
@@ -91,8 +91,8 @@ import {
     spinRoulette,
     tapRouletteNumber,
     undoRouletteBet,
-} from "./js/roulette.js?v=13";
-import { syncTurnTimer } from "./js/timer.js?v=13";
+} from "./js/roulette.js?v=14";
+import { syncTurnTimer } from "./js/timer.js?v=14";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {

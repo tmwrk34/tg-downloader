@@ -3043,6 +3043,7 @@ html, body {
 }
 
 .crash-mult-readout.flying { color: #4ade80; }
+.crash-mult-readout.flying.sub { color: #38bdf8; }
 .crash-mult-readout.flying.hot { color: #fde047; transform: scale(1.06); }
 .crash-mult-readout.flying.mega { color: #fb923c; transform: scale(1.12); }
 .crash-mult-readout.cashed_out { color: #4ade80; }

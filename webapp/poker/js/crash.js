@@ -1,7 +1,7 @@
 // Crash (Tavern Rocket) 60 FPS Canvas Client Module (v12)
 
-import { haptic } from "./fx.js?v=13";
-import { t } from "./i18n.js?v=13";
+import { haptic } from "./fx.js?v=14";
+import { t } from "./i18n.js?v=14";
 
 let deps = {
     getInitData: () => "",
@@ -16,9 +16,10 @@ let crashBet = 50;
 let autoCashout = null; // null | 1.5 | 2 | 3 | 5 | 10
 let crashHistory = [];
 let flightState = "idle"; // idle | flying | cashed_out | crashed
-let growthRate = 0.085;
+let startMultiplier = 0.5;
+let growthRate = 0.14;
 let flightStartMs = 0;
-let currentMult = 1.0;
+let currentMult = 0.5;
 let finalCrashPoint = null;
 let animId = null;
 let tickInterval = null;
@@ -92,7 +93,7 @@ export async function startCrashFlight() {
     particles = [];
     shockwave = 0;
     finalCrashPoint = null;
-    currentMult = 1.0;
+    currentMult = startMultiplier;
     haptic("impact", "medium");
 
     try {
@@ -119,11 +120,13 @@ export async function startCrashFlight() {
             renderCrashHistory();
         }
         if (data.finished && data.status === "crashed") {
-            triggerCrashExplosion(data.crash_point || 1.0, data.balance);
+            triggerCrashExplosion(data.crash_point || startMultiplier, data.balance);
             return;
         }
 
-        growthRate = Number(data.growth_rate || 0.085);
+        startMultiplier = Number(data.start_multiplier || 0.5);
+        growthRate = Number(data.growth_rate || 0.14);
+        currentMult = startMultiplier;
         flightState = "flying";
         flightStartMs = performance.now();
         renderCrashUI();
@@ -270,7 +273,7 @@ function startCrashAnimLoop() {
     const step = (now) => {
         if (flightState !== "flying") return;
         const elapsed = Math.max(0, (now - flightStartMs) / 1000);
-        currentMult = Math.round(Math.exp(growthRate * elapsed) * 100) / 100;
+        currentMult = Math.round(startMultiplier * Math.exp(growthRate * elapsed) * 100) / 100;
 
         // Auto-trigger cashout request as soon as visual hits autoCashout
         if (autoCashout && currentMult >= autoCashout) {
@@ -313,7 +316,9 @@ function updateLiveReadout(force = false) {
     const cashValEl = document.getElementById("crash-cashout-val");
     if (multEl) {
         multEl.textContent = `${currentMult.toFixed(2)}×`;
-        multEl.className = `crash-mult-readout ${flightState} ${currentMult >= 5 ? "mega" : currentMult >= 2 ? "hot" : ""}`;
+        const tier =
+            currentMult >= 5 ? "mega" : currentMult >= 2 ? "hot" : currentMult < 1 ? "sub" : "";
+        multEl.className = `crash-mult-readout ${flightState} ${tier}`.trim();
     }
     if (cashValEl && flightState === "flying") {
         const pot = Math.round(crashBet * currentMult);
@@ -367,11 +372,14 @@ export function drawCrashCanvas() {
         ctx.stroke();
     }
 
-    // Exponential curve from bottom-left to rocket tip
+    // Exponential curve from bottom-left to rocket tip (starts at 0.50x)
     const progress =
         flightState === "idle"
             ? 0
-            : Math.min(1, Math.log(Math.max(1, currentMult)) / Math.log(6) + 0.14);
+            : Math.min(
+                  1,
+                  Math.log(Math.max(1, currentMult / startMultiplier)) / Math.log(12) + 0.12
+              );
     const endX = 24 + (w - 64) * Math.min(0.86, progress);
     const endY = h - 22 - (h - 58) * Math.min(0.86, progress);
 
@@ -403,7 +411,9 @@ export function drawCrashCanvas() {
                 ? "#f43f5e"
                 : currentMult >= 3
                   ? "#fde047"
-                  : "#4ade80";
+                  : currentMult >= 1
+                    ? "#4ade80"
+                    : "#38bdf8";
         ctx.shadowColor = ctx.strokeStyle;
         ctx.shadowBlur = 12;
         ctx.stroke();

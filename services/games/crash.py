@@ -19,30 +19,32 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-CRASH_GROWTH_RATE = 0.085  # ~8.2s to 2.0x, ~19s to 5.0x, ~27s to 10.0x
+CRASH_START_MULTIPLIER = 0.50
+CRASH_GROWTH_RATE = 0.14  # ~5.0s to 1.00x (break-even), ~9.9s to 2.00x, ~16.5s to 5.00x
 MAX_CRASH_MULTIPLIER = 100.0
 
 
 def generate_crash_point() -> float:
-    """Generate a provably fair crash multiplier (>= 1.00, 3% instant crash at 1.00x)."""
+    """Generate a provably fair crash multiplier (>= 0.50, ~3% crash before 1.00x, 97% RTP)."""
     # 52-bit uniform float in [0, 1)
     u = secrets.randbits(52) / float(1 << 52)
     if u < 0.03:
-        return 1.00
+        # Early pre-breakeven crash between 0.50x and 0.99x
+        return round(CRASH_START_MULTIPLIER + (u / 0.03) * 0.49, 2)
     raw = 0.97 / (1.0 - u)
     return min(MAX_CRASH_MULTIPLIER, max(1.00, math.floor(raw * 100.0) / 100.0))
 
 
 def multiplier_at_elapsed(elapsed_sec: float) -> float:
     if elapsed_sec <= 0:
-        return 1.00
-    return round(math.exp(CRASH_GROWTH_RATE * elapsed_sec), 2)
+        return CRASH_START_MULTIPLIER
+    return round(CRASH_START_MULTIPLIER * math.exp(CRASH_GROWTH_RATE * elapsed_sec), 2)
 
 
 def elapsed_for_multiplier(mult: float) -> float:
-    if mult <= 1.0:
+    if mult <= CRASH_START_MULTIPLIER:
         return 0.0
-    return math.log(mult) / CRASH_GROWTH_RATE
+    return math.log(mult / CRASH_START_MULTIPLIER) / CRASH_GROWTH_RATE
 
 
 @dataclass
@@ -69,7 +71,7 @@ class CrashSession:
         now_ts: float | None = None,
     ) -> CrashSession:
         cp = (
-            max(1.00, round(float(forced_crash_point), 2))
+            max(CRASH_START_MULTIPLIER, round(float(forced_crash_point), 2))
             if forced_crash_point is not None
             else generate_crash_point()
         )
@@ -126,10 +128,11 @@ class CrashSession:
             return True, "crashed"
 
         # Clamp to server elapsed multiplier (never trust a higher client value)
+        min_cash = round(CRASH_START_MULTIPLIER + 0.01, 2)
         target_mult = cur
-        if requested_multiplier is not None and 1.01 <= requested_multiplier <= cur:
+        if requested_multiplier is not None and min_cash <= requested_multiplier <= cur:
             target_mult = round(float(requested_multiplier), 2)
-        target_mult = max(1.01, min(target_mult, round(self.crash_point - 0.01, 2)))
+        target_mult = max(min_cash, min(target_mult, round(self.crash_point - 0.01, 2)))
 
         self.status = "cashed_out"
         self.cashed_multiplier = target_mult
@@ -156,6 +159,7 @@ class CrashSession:
             "status": self.status,
             "finished": self.is_finished,
             "bet": self.bet,
+            "start_multiplier": CRASH_START_MULTIPLIER,
             "growth_rate": CRASH_GROWTH_RATE,
             "auto_cashout": self.auto_cashout,
             # Only reveal crash_point once finished (prevents client inspection!)
@@ -184,6 +188,7 @@ class CrashHistory:
 
 __all__ = [
     "CRASH_GROWTH_RATE",
+    "CRASH_START_MULTIPLIER",
     "CrashHistory",
     "CrashSession",
     "elapsed_for_multiplier",

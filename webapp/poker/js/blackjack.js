@@ -1,7 +1,7 @@
 // Blackjack (21) Mini-App Client Module (v12 • AAA 3D Flip, Shoe Deal, Flying Chips & Suspense Reveal)
 
-import { haptic } from "./fx.js?v=13";
-import { t } from "./i18n.js?v=13";
+import { haptic } from "./fx.js?v=14";
+import { t } from "./i18n.js?v=14";
 
 let deps = {
     getInitData: () => "",

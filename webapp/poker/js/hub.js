@@ -1,6 +1,6 @@
 // Casino Hub, Shared Wallet + Daily Payday, Leaderboard, and Poker Room Lobby (v8)
 
-import { t } from "./i18n.js?v=13";
+import { t } from "./i18n.js?v=14";
 
 let deps = {
     getInitData: () => "",

@@ -1,7 +1,7 @@
 // Full European Single-Zero (0–36) Roulette with Canvas Wheel Animation & Full Betting Felt (v8)
 
-import { haptic } from "./fx.js?v=13";
-import { t } from "./i18n.js?v=13";
+import { haptic } from "./fx.js?v=14";
+import { t } from "./i18n.js?v=14";
 
 const WHEEL_ORDER = [
     0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20,

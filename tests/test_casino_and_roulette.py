@@ -365,6 +365,15 @@ def test_crash_engine_cashout_and_explosion():
     assert ok is True and state == "cashed_out"
     assert sess.payout == 200
 
+    # Early salvage cashout below 1.00x (at 0.75x) returns 75% of stake
+    sess_early = CrashSession.create(
+        user_id=1, chat_id=-10, bet=100, forced_crash_point=1.50, now_ts=t0
+    )
+    t_075 = t0 + elapsed_for_multiplier(0.75)
+    ok_e, state_e = sess_early.try_cashout(now_ts=t_075)
+    assert ok_e is True and state_e == "cashed_out"
+    assert sess_early.payout == 75
+
     # Too late -> crashes at 3.50x with 0 payout
     sess2 = CrashSession.create(user_id=1, chat_id=-10, bet=100, forced_crash_point=2.00, now_ts=t0)
     t_late = t0 + elapsed_for_multiplier(2.50)
