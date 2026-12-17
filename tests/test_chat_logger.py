@@ -8,7 +8,7 @@ import pytest
 from aiogram.filters import CommandObject
 from aiogram.types import Chat, Message, User
 
-from handlers.ai import logs_command_handler
+from handlers.logs import logs_command_handler
 from services.chat_logger import ChatLoggerService
 
 
@@ -95,9 +95,9 @@ async def test_logs_command_handler_views_and_clears(tmp_path: Path):
     ).as_(fake_bot)
 
     with (
-        patch("handlers.ai.is_chat_admin", new=AsyncMock(return_value=True)),
-        patch("handlers.ai.bot.chat_logger", svc),
-        patch("handlers.ai.safe_reply", new=AsyncMock()) as mock_reply,
+        patch("handlers.logs.is_chat_admin", new=AsyncMock(return_value=True)),
+        patch("handlers.logs.bot.chat_logger", svc),
+        patch("handlers.logs.safe_reply", new=AsyncMock()) as mock_reply,
     ):
         await logs_command_handler(msg, CommandObject(prefix="/", command="logs", args=""))
         assert mock_reply.await_count == 1

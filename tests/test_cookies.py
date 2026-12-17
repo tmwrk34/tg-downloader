@@ -8,7 +8,7 @@ import pytest
 from aiogram.filters import CommandObject
 from aiogram.types import Chat, Message, User
 
-from handlers.downloader_extras import cookies_command_handler
+from handlers.cookies import cookies_command_handler
 from utils.cookies import (
     clear_cookies_file,
     get_cookies_stats,
@@ -71,9 +71,9 @@ async def test_cookies_command_blocks_group_chats_and_deletes_message():
         text="/cookies",
     )
     with (
-        patch("handlers.downloader_extras.bot.config", SimpleNamespace(admin_user_ids={1})),
+        patch("handlers.cookies.bot.config", SimpleNamespace(admin_user_ids={1})),
         patch.object(Message, "delete", new=AsyncMock()) as mock_del,
-        patch("handlers.downloader_extras.safe_reply", new=AsyncMock()) as mock_reply,
+        patch("handlers.cookies.safe_reply", new=AsyncMock()) as mock_reply,
     ):
         await cookies_command_handler(
             group_msg, CommandObject(prefix="/", command="cookies", args="")

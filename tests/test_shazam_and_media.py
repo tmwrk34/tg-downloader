@@ -10,7 +10,7 @@ from aiogram.filters import CommandObject
 from aiogram.types import Chat, Message, User
 from PIL import Image
 
-from handlers.ai import shazam_command_handler
+from handlers.shazam import shazam_command_handler
 from services.munito import AI_TOOLS, MunitoAIService
 from services.shazam import (
     _parse_shazam_response,
@@ -207,9 +207,9 @@ async def test_search_tracks_by_query_and_shazam_command():
     }
 
     with (
-        patch("handlers.ai.search_tracks_by_query", new=AsyncMock(return_value=res)),
+        patch("handlers.shazam.search_tracks_by_query", new=AsyncMock(return_value=res)),
         patch(
-            "handlers.ai.bot.munito_service.web_tools.search_and_download_audio",
+            "handlers.shazam.bot.munito_service.web_tools.search_and_download_audio",
             new=AsyncMock(return_value=({"status": "attached"}, fake_audio)),
         ),
         patch.object(Message, "reply_audio", new_callable=AsyncMock) as mock_reply_audio,
