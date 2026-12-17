@@ -136,22 +136,51 @@ async def send_completion_request(
                         model=target_model,
                         reset_ts=time.time() + 120.0,
                     )
-                if resp.status == 503:
-                    # If running on cheaper `flex` tier and servers are busy, retry once on `standard`
-                    if headers.get("munito-service-tier") == "flex" and attempt < max_attempts - 1:
-                        logger.info(
-                            "Munito AI `flex` tier busy (503) for %s — retrying on `standard` tier",
-                            target_model,
-                        )
-                        headers = {**headers, "munito-service-tier": "standard"}
+                if resp.status in (500, 502, 503, 504):
+                    err_body = ""
+                    try:
+                        raw_err = await resp.text()
+                        err_body = raw_err if isinstance(raw_err, str) else ""
+                    except Exception:
+                        err_body = ""
+                    if attempt < max_attempts - 1:
+                        # If running on cheaper `flex` tier and upstream fails, switch to `standard`
+                        if headers.get("munito-service-tier") == "flex":
+                            logger.info(
+                                "Munito AI `flex` tier failed (HTTP %d) for %s — retrying on `standard` tier (attempt %d/%d)",
+                                resp.status,
+                                target_model,
+                                attempt + 1,
+                                max_attempts,
+                            )
+                            headers = {**headers, "munito-service-tier": "standard"}
+                        else:
+                            wait_s = 1.5 * (attempt + 1)
+                            logger.warning(
+                                "Munito AI transient HTTP %d for %s (attempt %d/%d), retrying in %.1fs...",
+                                resp.status,
+                                target_model,
+                                attempt + 1,
+                                max_attempts,
+                                wait_s,
+                            )
+                            await asyncio.sleep(wait_s)
                         continue
                     logger.warning(
-                        "Munito AI error: 503 Service unavailable / no capacity (model=%s)",
+                        "Munito AI upstream error HTTP %d (model=%s): %s",
+                        resp.status,
                         target_model,
+                        err_body[:200],
+                    )
+                    detail = f" — {err_body[:180].strip()}" if err_body.strip() else ""
+                    msg = (
+                        "The model is currently overloaded on Munito servers. Please try again later."
+                        if resp.status == 503 and not detail
+                        else f"Munito AI upstream error (HTTP {resp.status}){detail}."
                     )
                     raise _ModelUnavailableError(
-                        "The model is currently overloaded on Munito servers. Please try again later.",
-                        status=503,
+                        msg,
+                        status=resp.status,
                         model=target_model,
                     )
                 if resp.status >= 400:

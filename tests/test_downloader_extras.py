@@ -174,7 +174,9 @@ async def test_reddit_download_accepts_extra_opts_and_returns_valid_gallery(tmp_
             extra_opts={"quiet": True},
         )
         mock_core_dl.assert_awaited_once()
-        assert "https://www.reddit.com/r/ukraine/comments/abc/test" == mock_core_dl.call_args.args[0]
+        assert (
+            "https://www.reddit.com/r/ukraine/comments/abc/test" == mock_core_dl.call_args.args[0]
+        )
 
     # 2. Verify JSON gallery fallback produces a valid DownloadedMedia that cleans up properly
     class _FakeResp:
@@ -321,7 +323,11 @@ async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
         patch.object(
             core,
             "download",
-            new=AsyncMock(side_effect=RuntimeError("ERROR: [twitter] 2130375337036955875: Media #1 is not a video")),
+            new=AsyncMock(
+                side_effect=RuntimeError(
+                    "ERROR: [twitter] 2130375337036955875: Media #1 is not a video"
+                )
+            ),
         ),
         patch("downloader.platforms.generic.aiohttp.ClientSession", _FakeSession),
     ):

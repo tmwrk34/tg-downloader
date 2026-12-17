@@ -629,7 +629,9 @@ class RedditService(BasePlatformService):
 
                 # Follow crosspost parent if current post wraps another post
                 crossposts = post.get("crosspost_parent_list") or []
-                media_post = crossposts[0] if (crossposts and isinstance(crossposts[0], dict)) else post
+                media_post = (
+                    crossposts[0] if (crossposts and isinstance(crossposts[0], dict)) else post
+                )
 
                 media_items: list[tuple[str, str]] = []
 
@@ -747,7 +749,9 @@ class BlueskyService(BasePlatformService):
             return None
         actor, rkey = match.group(1), match.group(2)
         at_uri = f"at://{actor}/app.bsky.feed.post/{rkey}"
-        api_url = f"https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri={at_uri}&depth=0"
+        api_url = (
+            f"https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri={at_uri}&depth=0"
+        )
         timeout = aiohttp.ClientTimeout(total=20)
         temp_dir: Path | None = None
         try:
@@ -775,7 +779,11 @@ class BlueskyService(BasePlatformService):
                 ]
                 if not image_urls:
                     ext_uri = str((embed.get("external") or {}).get("uri") or "")
-                    if ext_uri.split("?", 1)[0].lower().endswith((".gif", ".jpg", ".jpeg", ".png", ".webp")):
+                    if (
+                        ext_uri.split("?", 1)[0]
+                        .lower()
+                        .endswith((".gif", ".jpg", ".jpeg", ".png", ".webp"))
+                    ):
                         image_urls.append(ext_uri)
                 if not image_urls:
                     raise ValueError("У цьому Bluesky-пості немає відео чи зображень.")
@@ -1105,7 +1113,9 @@ class VimeoService(BasePlatformService):
             player_url = f"https://player.vimeo.com/video/{vid_id}"
             if unlisted_hash:
                 player_url = f"{player_url}?h={unlisted_hash}"
-            logger.info("Vimeo web client failed (%s), retrying via embed player %s", yt_exc, player_url)
+            logger.info(
+                "Vimeo web client failed (%s), retrying via embed player %s", yt_exc, player_url
+            )
             merged_opts = dict(extra_opts or {})
             headers = dict(merged_opts.get("http_headers") or {})
             headers.setdefault("Referer", "https://vimeo.com/")

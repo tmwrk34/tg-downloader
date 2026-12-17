@@ -251,6 +251,7 @@ async def test_munito_error_statuses():
     for status_code, err_substr in [
         (401, "Invalid or unauthorized Munito API key"),
         (429, "rate limit reached"),
+        (502, "upstream error"),
         (503, "overloaded"),
     ]:
         mock_resp = AsyncMock()
