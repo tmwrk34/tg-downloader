@@ -49,7 +49,19 @@ def resolve_shortlink_url(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             resolved = resp.geturl()
     except Exception as urllib_err:
-        # Fallback to curl_cffi Chrome TLS impersonation (fixes TikTok TLSV1_ALERT_INTERNAL_ERROR)
+        # Fallback to curl_cffi Chrome TLS impersonation on SSL/TLS or 403 anti-bot errors
+        # (fixes TikTok TLSV1_ALERT_INTERNAL_ERROR without triggering on generic offline/test errors)
+        err_str = str(urllib_err).upper()
+        is_tls_or_block = (
+            "SSL" in err_str
+            or "TLS" in err_str
+            or "HANDSHAKE" in err_str
+            or "403" in err_str
+            or "CERTIFICATE" in err_str
+        )
+        if not is_tls_or_block:
+            logger.warning("Failed to resolve shortlink %s: %s", url, urllib_err)
+            return url
         try:
             from curl_cffi import requests as cffi_requests
 

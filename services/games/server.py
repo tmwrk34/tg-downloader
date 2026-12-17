@@ -34,7 +34,7 @@ class GamesWebServer:
         self.host = host
         self.port = port
         self.allowed_chat_ids = set(allowed_chat_ids) if allowed_chat_ids else None
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._no_cache_middleware])
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
 
@@ -44,6 +44,15 @@ class GamesWebServer:
         self._ws_user_map: dict[web.WebSocketResponse, int] = {}
 
         self._setup_routes()
+
+    @web.middleware
+    async def _no_cache_middleware(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        resp = await handler(request)
+        if request.path.startswith("/poker") or request.path == "/":
+            resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            resp.headers["Pragma"] = "no-cache"
+            resp.headers["Expires"] = "0"
+        return resp
 
     def _setup_routes(self) -> None:
         self.app.router.add_get("/", self._handle_root_redirect)
