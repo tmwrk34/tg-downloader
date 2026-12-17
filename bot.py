@@ -119,7 +119,14 @@ async def main() -> None:
     from utils.maintenance import maintenance_loop
 
     maintenance_task = asyncio.create_task(
-        maintenance_loop(container.media_cache, bot_instance=bot, dl_extras=container.dl_extras)
+        maintenance_loop(
+            container.media_cache,
+            bot_instance=bot,
+            dl_extras=container.dl_extras,
+            platform_registry=container.platform_registry,
+            worker_limiter=container.worker_limiter,
+            max_payload_bytes=config.max_payload_bytes,
+        )
     )
     try:
         await dp.start_polling(bot)

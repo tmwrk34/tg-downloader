@@ -390,3 +390,177 @@ async def test_download_telegram_file_to_path_copies_local_bot_api_file(tmp_path
     ok = await download_telegram_file_to_path(fake_bot, "file_id_123", dest)
     assert ok is True
     assert dest.read_bytes() == b"fake_video_bytes"
+
+
+@pytest.mark.asyncio
+async def test_poll_subscriptions_tiktok_auto_sends_video(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    from downloader.models import DownloadedMedia
+    from services.media.dl_extras import DownloaderExtrasService
+    from services.media.subscriptions import FeedItem, poll_subscriptions_once
+
+    extras = DownloaderExtrasService(db_path=str(tmp_path / "subs.db"))
+    try:
+        await extras.add_subscription(
+            chat_id=-1001,
+            platform="tiktok",
+            channel_id="@67tsunavohka",
+            channel_name="@67tsunavohka",
+            feed_url="https://www.tiktok.com/@67tsunavohka",
+            last_item_id="old_vid_1",
+        )
+
+        video_file = tmp_path / "tiktok_new.mp4"
+        video_file.write_bytes(b"fake-mp4-bytes")
+        fake_downloaded = DownloadedMedia(
+            filepath=video_file,
+            title="New Dance",
+            filesize=video_file.stat().st_size,
+            duration=15.0,
+            width=720,
+            height=1280,
+        )
+
+        fake_service = MagicMock()
+        fake_service.download = AsyncMock(return_value=fake_downloaded)
+        fake_registry = MagicMock()
+        fake_registry.get_service_for_url.return_value = fake_service
+
+        fake_bot = MagicMock()
+        fake_bot.send_video = AsyncMock()
+        fake_bot.send_message = AsyncMock()
+
+        with patch(
+            "services.media.subscriptions.fetch_latest_tiktok_item",
+            new=AsyncMock(
+                return_value=FeedItem(
+                    item_id="new_vid_2",
+                    title="New Dance",
+                    url="https://www.tiktok.com/@67tsunavohka/video/new_vid_2",
+                )
+            ),
+        ):
+            notified = await poll_subscriptions_once(
+                fake_bot,
+                extras,
+                platform_registry=fake_registry,
+                max_payload_bytes=50 * 1024 * 1024,
+            )
+
+        assert notified == 1
+        fake_bot.send_video.assert_awaited_once()
+        fake_bot.send_message.assert_not_awaited()
+        kwargs = fake_bot.send_video.call_args.kwargs
+        assert kwargs["chat_id"] == -1001
+        assert "@67tsunavohka" in kwargs["caption"]
+        assert "New Dance" in kwargs["caption"]
+        assert not video_file.exists()
+    finally:
+        extras.close()
+
+
+@pytest.mark.asyncio
+async def test_poll_subscriptions_tiktok_falls_back_to_link_on_download_error(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    from services.media.dl_extras import DownloaderExtrasService
+    from services.media.subscriptions import FeedItem, poll_subscriptions_once
+
+    extras = DownloaderExtrasService(db_path=str(tmp_path / "subs_fb.db"))
+    try:
+        await extras.add_subscription(
+            chat_id=-1002,
+            platform="tiktok",
+            channel_id="@creator",
+            channel_name="@creator",
+            feed_url="https://www.tiktok.com/@creator",
+            last_item_id="v1",
+        )
+
+        fake_service = MagicMock()
+        fake_service.download = AsyncMock(side_effect=RuntimeError("blocked"))
+        fake_registry = MagicMock()
+        fake_registry.get_service_for_url.return_value = fake_service
+
+        fake_bot = MagicMock()
+        fake_bot.send_video = AsyncMock()
+        fake_bot.send_message = AsyncMock()
+
+        with patch(
+            "services.media.subscriptions.fetch_latest_tiktok_item",
+            new=AsyncMock(
+                return_value=FeedItem(
+                    item_id="v2",
+                    title="Clip",
+                    url="https://www.tiktok.com/@creator/video/v2",
+                )
+            ),
+        ):
+            notified = await poll_subscriptions_once(
+                fake_bot,
+                extras,
+                platform_registry=fake_registry,
+            )
+
+        assert notified == 1
+        fake_bot.send_video.assert_not_awaited()
+        fake_bot.send_message.assert_awaited_once()
+        assert (
+            "https://www.tiktok.com/@creator/video/v2"
+            in fake_bot.send_message.call_args.kwargs["text"]
+        )
+    finally:
+        extras.close()
+
+
+@pytest.mark.asyncio
+async def test_poll_subscriptions_youtube_sends_download_prompt_keyboard(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    from services.media.dl_extras import DownloaderExtrasService
+    from services.media.subscriptions import FeedItem, poll_subscriptions_once
+
+    extras = DownloaderExtrasService(db_path=str(tmp_path / "subs_yt.db"))
+    try:
+        await extras.add_subscription(
+            chat_id=-1003,
+            platform="youtube",
+            channel_id="UC1234567890123456789012",
+            channel_name="TechChannel",
+            feed_url="https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012",
+            last_item_id="old11111111",
+        )
+
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+
+        with patch(
+            "services.media.subscriptions.fetch_latest_youtube_item",
+            new=AsyncMock(
+                return_value=(
+                    "TechChannel",
+                    FeedItem(
+                        item_id="dQw4w9WgXcQ",
+                        title="Big Review",
+                        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    ),
+                )
+            ),
+        ):
+            notified = await poll_subscriptions_once(fake_bot, extras)
+
+        assert notified == 1
+        fake_bot.send_message.assert_awaited_once()
+        kwargs = fake_bot.send_message.call_args.kwargs
+        assert kwargs["chat_id"] == -1003
+        assert "Скачать видео в чат?" in kwargs["text"]
+        kb = kwargs["reply_markup"]
+        callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+        assert "yt:720:dQw4w9WgXcQ" in callbacks
+        assert "yt:1080:dQw4w9WgXcQ" in callbacks
+        assert "yt:audio:dQw4w9WgXcQ" in callbacks
+        assert "yt:sum:dQw4w9WgXcQ" in callbacks
+        assert "yt:subs:dQw4w9WgXcQ" in callbacks
+    finally:
+        extras.close()

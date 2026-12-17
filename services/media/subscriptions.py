@@ -383,11 +383,184 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
     return None
 
 
+def _build_youtube_subscription_keyboard(video_id: str) -> Any:
+    """Build inline download/summary prompt keyboard for a new YouTube subscription upload."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎬 720p", callback_data=f"yt:720:{video_id}"),
+                InlineKeyboardButton(text="🎬 1080p", callback_data=f"yt:1080:{video_id}"),
+                InlineKeyboardButton(text="🎵 Аудио", callback_data=f"yt:audio:{video_id}"),
+            ],
+            [
+                InlineKeyboardButton(text="📝 Пересказ", callback_data=f"yt:sum:{video_id}"),
+                InlineKeyboardButton(text="📄 Субтитры", callback_data=f"yt:subs:{video_id}"),
+            ],
+        ]
+    )
+
+
+async def _deliver_tiktok_subscription(
+    bot_instance: Any,
+    sub: MediaSubscription,
+    latest: FeedItem,
+    *,
+    platform_registry: Any,
+    worker_limiter: Any = None,
+    max_payload_bytes: int = 50 * 1024 * 1024,
+) -> bool:
+    """
+    Download and send a new TikTok video/carousel directly to the subscribed chat.
+    Returns True if media was delivered, False to fall back to text + link notification.
+    """
+    if platform_registry is None or not latest.url:
+        return False
+
+    service = platform_registry.get_service_for_url(
+        latest.url
+    ) or platform_registry.get_service_by_name("tiktok")
+    if service is None:
+        return False
+
+    from aiogram.types import FSInputFile, InputMediaPhoto, InputMediaVideo
+
+    async def _do_download() -> Any:
+        return await asyncio.wait_for(service.download(latest.url), timeout=180.0)
+
+    try:
+        if worker_limiter is not None:
+            async with worker_limiter.acquire_download():
+                downloaded = await _do_download()
+        else:
+            downloaded = await _do_download()
+    except Exception as exc:
+        logger.warning(
+            "TikTok subscription auto-download failed for sub #%d (%s): %s",
+            sub.sub_id,
+            latest.url,
+            exc,
+        )
+        return False
+
+    try:
+        async with downloaded:
+            if downloaded.filesize > max_payload_bytes:
+                logger.info(
+                    "TikTok subscription file too large (%d > %d) for sub #%d; falling back to link",
+                    downloaded.filesize,
+                    max_payload_bytes,
+                    sub.sub_id,
+                )
+                return False
+
+            caption = (
+                f"🎵 <b>Новое видео от {html.escape(sub.channel_name)}!</b>\n"
+                f"{html.escape(latest.title)}\n"
+                f"{latest.url}"
+            )[:1024]
+
+            if downloaded.is_gallery and downloaded.gallery_items:
+                items = downloaded.gallery_items
+                if len(items) == 1:
+                    m_type, path = items[0]
+                    if m_type == "video":
+                        await bot_instance.send_video(
+                            chat_id=sub.chat_id,
+                            video=FSInputFile(path),
+                            caption=caption,
+                            parse_mode="HTML",
+                            supports_streaming=True,
+                        )
+                    else:
+                        await bot_instance.send_photo(
+                            chat_id=sub.chat_id,
+                            photo=FSInputFile(path),
+                            caption=caption,
+                            parse_mode="HTML",
+                        )
+                else:
+                    chunks = [items[i : i + 10] for i in range(0, len(items), 10)]
+                    for chunk_idx, chunk in enumerate(chunks):
+                        media_group: list[InputMediaPhoto | InputMediaVideo] = []
+                        for item_idx, (m_type, path) in enumerate(chunk):
+                            item_cap = caption if (chunk_idx == 0 and item_idx == 0) else None
+                            item_pm = "HTML" if item_cap else None
+                            if m_type == "video":
+                                media_group.append(
+                                    InputMediaVideo(
+                                        media=FSInputFile(path),
+                                        caption=item_cap,
+                                        parse_mode=item_pm,
+                                    )
+                                )
+                            else:
+                                media_group.append(
+                                    InputMediaPhoto(
+                                        media=FSInputFile(path),
+                                        caption=item_cap,
+                                        parse_mode=item_pm,
+                                    )
+                                )
+                        await bot_instance.send_media_group(
+                            chat_id=sub.chat_id,
+                            media=media_group,
+                        )
+
+                if downloaded.extra_audio_path and downloaded.extra_audio_path.exists():
+                    await bot_instance.send_audio(
+                        chat_id=sub.chat_id,
+                        audio=FSInputFile(downloaded.extra_audio_path),
+                        title=downloaded.track or downloaded.title,
+                        performer=downloaded.artist or sub.channel_name,
+                    )
+                return True
+
+            ext = downloaded.filepath.suffix.lower()
+            if ext in {".jpg", ".jpeg", ".png", ".webp"}:
+                await bot_instance.send_photo(
+                    chat_id=sub.chat_id,
+                    photo=FSInputFile(downloaded.filepath),
+                    caption=caption,
+                    parse_mode="HTML",
+                )
+                return True
+
+            await bot_instance.send_video(
+                chat_id=sub.chat_id,
+                video=FSInputFile(downloaded.filepath),
+                caption=caption,
+                parse_mode="HTML",
+                supports_streaming=True,
+                duration=int(round(downloaded.duration)) if downloaded.duration else None,
+                width=downloaded.width or None,
+                height=downloaded.height or None,
+            )
+            return True
+    except Exception as exc:
+        logger.warning(
+            "TikTok subscription media send failed for sub #%d (%s): %s",
+            sub.sub_id,
+            latest.url,
+            exc,
+        )
+        return False
+
+
 async def poll_subscriptions_once(
     bot_instance: Any,
     dl_extras: DownloaderExtrasService,
+    *,
+    platform_registry: Any = None,
+    worker_limiter: Any = None,
+    max_payload_bytes: int = 50 * 1024 * 1024,
 ) -> int:
-    """Check all active subscriptions once and notify chats of new uploads."""
+    """
+    Check all active subscriptions once and notify chats of new uploads:
+    - TikTok: auto-downloads and delivers the video/carousel directly (falling back to text+link).
+    - YouTube: sends notification with inline prompt buttons to download video/audio or summarize.
+    """
     subs: list[MediaSubscription] = await dl_extras.list_subscriptions()
     if not subs:
         return 0
@@ -411,16 +584,37 @@ async def poll_subscriptions_once(
 
             if latest.item_id != sub.last_item_id:
                 await dl_extras.update_last_item(sub.sub_id, latest.item_id)
+
+                if sub.platform == "tiktok":
+                    delivered = await _deliver_tiktok_subscription(
+                        bot_instance,
+                        sub,
+                        latest,
+                        platform_registry=platform_registry,
+                        worker_limiter=worker_limiter,
+                        max_payload_bytes=max_payload_bytes,
+                    )
+                    if delivered:
+                        notified += 1
+                        continue
+
                 icon = "📺" if sub.platform == "youtube" else "🎵"
+                prompt_line = "\n\nСкачать видео в чат?" if sub.platform == "youtube" else ""
                 msg_text = (
                     f"{icon} <b>Новое видео от {html.escape(sub.channel_name)}!</b>\n"
                     f"{html.escape(latest.title)}\n\n"
-                    f"{latest.url}"
+                    f"{latest.url}{prompt_line}"
+                )
+                reply_markup = (
+                    _build_youtube_subscription_keyboard(latest.item_id)
+                    if sub.platform == "youtube" and latest.item_id
+                    else None
                 )
                 await bot_instance.send_message(
                     chat_id=sub.chat_id,
                     text=msg_text,
                     parse_mode="HTML",
+                    reply_markup=reply_markup,
                 )
                 notified += 1
         except Exception as exc:

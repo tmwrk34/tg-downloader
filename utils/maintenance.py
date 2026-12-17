@@ -178,6 +178,9 @@ async def maintenance_loop(
     *,
     bot_instance: Any = None,
     dl_extras: Any = None,
+    platform_registry: Any = None,
+    worker_limiter: Any = None,
+    max_payload_bytes: int = 50 * 1024 * 1024,
     interval_seconds: float = 2 * 3600.0,
     initial_delay_seconds: float = 30.0,
     bot_api_dir: str | Path = "/var/lib/telegram-bot-api",
@@ -211,7 +214,13 @@ async def maintenance_loop(
                 try:
                     from services.media.subscriptions import poll_subscriptions_once
 
-                    await poll_subscriptions_once(bot_instance, dl_extras)
+                    await poll_subscriptions_once(
+                        bot_instance,
+                        dl_extras,
+                        platform_registry=platform_registry,
+                        worker_limiter=worker_limiter,
+                        max_payload_bytes=max_payload_bytes,
+                    )
                 except Exception as exc:
                     logger.debug("Subscription polling cycle failed: %s", exc)
 
