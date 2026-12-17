@@ -563,14 +563,21 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
         return
 
     platform, channel_id, channel_name, feed_url, last_item_id = resolved
-    sub = await bot.dl_extras.add_subscription(
-        chat_id=chat_id,
-        platform=platform,
-        channel_id=channel_id,
-        channel_name=channel_name,
-        feed_url=feed_url,
-        last_item_id=last_item_id,
-    )
+    try:
+        sub = await bot.dl_extras.add_subscription(
+            chat_id=chat_id,
+            platform=platform,
+            channel_id=channel_id,
+            channel_name=channel_name,
+            feed_url=feed_url,
+            last_item_id=last_item_id,
+        )
+    except Exception as exc:
+        await status.edit_text(
+            f"❌ Не вдалося зберегти підписку: <code>{html.escape(str(exc)[:180])}</code>",
+            parse_mode="HTML",
+        )
+        return
     icon = "📺" if platform == "youtube" else "🎵"
     await status.edit_text(
         f"✅ {icon} Підписку додано: <b>{html.escape(sub.channel_name)}</b> (<code>#{sub.sub_id}</code>)\n"

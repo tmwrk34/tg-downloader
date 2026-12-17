@@ -230,13 +230,93 @@ async def fetch_latest_youtube_item(feed_url: str) -> tuple[str | None, FeedItem
         return None, None
 
 
+async def _fetch_tiktok_via_tikwm(handle: str) -> FeedItem | None:
+    """Fallback #2: fetch latest TikTok post via lightweight TikWM JSON API."""
+    api_url = "https://www.tikwm.com/api/user/posts"
+    timeout = aiohttp.ClientTimeout(total=15)
+    try:
+        async with aiohttp.ClientSession(
+            headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout
+        ) as session:
+            async with session.get(api_url, params={"unique_id": handle, "count": "1"}) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.json(content_type=None)
+        if not isinstance(data, dict) or data.get("code") != 0:
+            return None
+        videos = (data.get("data") or {}).get("videos") or []
+        if not videos:
+            return None
+        first = videos[0] or {}
+        vid = str(first.get("video_id") or first.get("id") or "").strip()
+        if not vid:
+            return None
+        title = str(first.get("title") or "New TikTok").strip()[:140]
+        url = f"https://www.tiktok.com/@{handle}/video/{vid}"
+        return FeedItem(item_id=vid, title=title, url=url)
+    except Exception as exc:
+        logger.debug("TikWM fallback failed for @%s: %s", handle, exc)
+        return None
+
+
+def _extract_tiktok_item_from_html(
+    html_text: str, handle: str
+) -> tuple[FeedItem | None, str | None]:
+    """Parse TikTok profile HTML for embedded video items or secUid."""
+    import json
+
+    sec_uid: str | None = None
+    sec_m = re.search(r'"secUid"\s*:\s*"([^"]+)"', html_text)
+    if sec_m:
+        sec_uid = sec_m.group(1)
+
+    for script_id in ("__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"):
+        m = re.search(
+            rf'<script[^>]+id="{script_id}"[^>]*>(.*?)</script>',
+            html_text,
+            re.S | re.I,
+        )
+        if not m:
+            continue
+        try:
+            blob = json.loads(m.group(1))
+        except Exception:
+            continue
+        if not isinstance(blob, dict):
+            continue
+        item_module = blob.get("ItemModule")
+        if isinstance(item_module, dict) and item_module:
+            first_key = next(iter(item_module))
+            item = item_module.get(first_key) or {}
+            vid = str(item.get("id") or first_key).strip()
+            if vid:
+                desc = str(item.get("desc") or "New TikTok").strip()[:140]
+                return (
+                    FeedItem(
+                        item_id=vid,
+                        title=desc,
+                        url=f"https://www.tiktok.com/@{handle}/video/{vid}",
+                    ),
+                    sec_uid,
+                )
+    return None, sec_uid
+
+
 async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
-    """Fetch the latest TikTok video ID from a creator profile using yt-dlp flat-playlist."""
+    """Fetch the latest TikTok video ID from a creator profile.
+    3-tier fallback chain:
+      1. yt-dlp flat-playlist (with cookies + Chrome impersonation)
+      2. curl_cffi Chrome HTML fetch (parses embedded JSON or extracts `secUid` for `tiktokuser:<secUid>`)
+      3. TikWM public JSON API (`unique_id=<handle>&count=1`)
+    """
     import yt_dlp
 
     from utils.cookies import get_cookies_file
 
-    def _sync_check() -> FeedItem | None:
+    tt_m = _TT_USER_RE.search(profile_url)
+    handle = tt_m.group(1) if tt_m else profile_url.rstrip("/").split("@")[-1].split("?")[0]
+
+    def _run_ytdlp(target_url: str) -> FeedItem | None:
         opts: dict[str, Any] = {
             "extract_flat": True,
             "playlistend": 1,
@@ -254,7 +334,7 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
             pass
 
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(profile_url, download=False) or {}
+            info = ydl.extract_info(target_url, download=False) or {}
             entries = info.get("entries") or []
             if not entries:
                 return None
@@ -266,11 +346,41 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
             url = str(first.get("webpage_url") or first.get("url") or profile_url)
             return FeedItem(item_id=vid, title=title, url=url)
 
+    # Tier 1: yt-dlp directly on profile URL
     try:
-        return await asyncio.to_thread(_sync_check)
+        item = await asyncio.to_thread(_run_ytdlp, profile_url)
+        if item is not None:
+            return item
     except Exception as exc:
-        logger.debug("TikTok subscription check failed for %s: %s", profile_url, exc)
-        return None
+        logger.debug("TikTok yt-dlp check failed for %s: %s", profile_url, exc)
+
+    # Tier 2: curl_cffi Chrome TLS fetch -> parse HTML / retry yt-dlp with tiktokuser:<secUid>
+    def _fetch_html_curl_cffi() -> str:
+        from curl_cffi import requests as cffi_requests
+
+        resp = cffi_requests.get(profile_url, impersonate="chrome", timeout=15)
+        return resp.text if resp.status_code == 200 else ""
+
+    try:
+        html_text = await asyncio.to_thread(_fetch_html_curl_cffi)
+        if html_text:
+            parsed_item, sec_uid = _extract_tiktok_item_from_html(html_text, handle)
+            if parsed_item is not None:
+                return parsed_item
+            if sec_uid:
+                try:
+                    item = await asyncio.to_thread(_run_ytdlp, f"tiktokuser:{sec_uid}")
+                    if item is not None:
+                        return item
+                except Exception as exc:
+                    logger.debug("TikTok tiktokuser:%s fallback failed: %s", sec_uid, exc)
+    except Exception as exc:
+        logger.debug("TikTok curl_cffi HTML fallback failed for %s: %s", profile_url, exc)
+
+    # Tier 3: TikWM lightweight JSON API
+    if handle:
+        return await _fetch_tiktok_via_tikwm(handle)
+    return None
 
 
 async def poll_subscriptions_once(
