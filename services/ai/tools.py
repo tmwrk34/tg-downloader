@@ -178,11 +178,19 @@ async def execute_tool_calls(
                 removed_dossier_traits = service.memory_manager.forget_dossier_traits(
                     chat_id=target_chat_id, query=query
                 )
-                total_removed = len(removed_memories) + len(removed_dossier_traits)
+                removed_mem0 = await service.mem0_service.forget_memories(
+                    chat_id=target_chat_id,
+                    query=query,
+                    user_id=user_id,
+                )
+                total_removed = (
+                    len(removed_memories) + len(removed_dossier_traits) + len(removed_mem0)
+                )
                 tool_output = {
                     "status": "deleted" if total_removed > 0 else "not_found",
                     "deleted_count": total_removed,
                     "deleted_memories": [r.content for r in removed_memories],
+                    "deleted_mem0_memories": removed_mem0,
                     "deleted_dossier_traits": removed_dossier_traits,
                 }
 

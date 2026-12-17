@@ -36,8 +36,45 @@ Extract concise, factual, self-contained memories from the conversation in the S
 Focus on:
 - Personal traits, hobbies, jobs, nicknames, RPG characters, preferences, and opinions of specific users.
 - Shared group events, plans, inside jokes, running memes, and decisions.
-Ignore empty small talk, filler ("ок", "лол", "ахах", "привет"), and generic bot pleasantries.
+STRICTLY IGNORE:
+- Empty small talk, filler ("ок", "лол", "ахах", "привет"), and generic bot pleasantries.
+- Transient bot/tool errors, debugging chatter, complaints that a feature/sandbox/command "is broken" or "doesn't work", HTTP status codes, and stack traces.
 Return JSON strictly as: {"facts": ["fact 1", "fact 2"]} (or {"facts": []} if nothing worth remembering)."""
+
+_NOISE_SUBSTRINGS = (
+    "❌ ai error",
+    "failed to download media",
+    "traceback (most recent call last)",
+    "operationalerror:",
+    "importerror:",
+    "modulenotfounderror:",
+    "munito ai service error",
+)
+
+
+def _is_transient_noise(text: str) -> bool:
+    low = (text or "").strip().lower()
+    if not low:
+        return True
+    return any(marker in low for marker in _NOISE_SUBSTRINGS)
+
+
+def _normalize_fact(text: str) -> str:
+    return " ".join((text or "").strip().lower().split())
+
+
+def _query_matches_text(query: str, text: str) -> bool:
+    q = _normalize_fact(query)
+    t = _normalize_fact(text)
+    if not q or not t:
+        return False
+    if q in t:
+        return True
+    tokens = [tok for tok in q.split() if len(tok) >= 3]
+    if not tokens:
+        return False
+    hits = sum(1 for tok in tokens if tok in t)
+    return hits >= max(1, (len(tokens) + 1) // 2)
 
 
 def _ensure_mem0_env(mem0_dir: str | Path) -> None:
@@ -265,6 +302,75 @@ class LocalMem0Service:
                 return raw
             return []
 
+    def _sync_forget(
+        self,
+        query: str,
+        *,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+        min_score: float = 0.28,
+        limit: int = 20,
+    ) -> list[str]:
+        mem = self._get_memory()
+        if mem is None or not (query or "").strip():
+            return []
+        deleted_texts: list[str] = []
+        matched_ids: dict[str, str] = {}
+        with self._lock:
+            filters: dict[str, Any] = {}
+            if user_id:
+                filters["user_id"] = user_id
+            if agent_id:
+                filters["agent_id"] = agent_id
+
+            # 1. Semantic search hits
+            try:
+                search_kwargs: dict[str, Any] = {"limit": limit}
+                if filters:
+                    search_kwargs["filters"] = filters
+                raw_search = mem.search(query.strip(), **search_kwargs)
+                search_items = (
+                    list(raw_search.get("results") or [])
+                    if isinstance(raw_search, dict)
+                    else (raw_search if isinstance(raw_search, list) else [])
+                )
+                for item in search_items:
+                    mid = str(item.get("id") or "").strip()
+                    text = str(item.get("memory") or "").strip()
+                    raw_score = item.get("score")
+                    score_ok = raw_score is None or float(raw_score) >= min_score
+                    if mid and text and (score_ok or _query_matches_text(query, text)):
+                        matched_ids[mid] = text
+            except Exception as exc:
+                logger.debug("Mem0 _sync_forget search warning: %s", exc)
+
+            # 2. Keyword/substring scan over get_all so short/exact terms are always caught
+            try:
+                all_kwargs: dict[str, Any] = {"limit": 100}
+                if filters:
+                    all_kwargs["filters"] = filters
+                raw_all = mem.get_all(**all_kwargs)
+                all_items = (
+                    list(raw_all.get("results") or [])
+                    if isinstance(raw_all, dict)
+                    else (raw_all if isinstance(raw_all, list) else [])
+                )
+                for item in all_items:
+                    mid = str(item.get("id") or "").strip()
+                    text = str(item.get("memory") or "").strip()
+                    if mid and text and _query_matches_text(query, text):
+                        matched_ids[mid] = text
+            except Exception as exc:
+                logger.debug("Mem0 _sync_forget get_all warning: %s", exc)
+
+            for mid, text in matched_ids.items():
+                try:
+                    mem.delete(mid)
+                    deleted_texts.append(text)
+                except Exception as exc:
+                    logger.debug("Mem0 delete(%s) failed: %s", mid, exc)
+        return deleted_texts
+
     def _sync_delete_all(
         self,
         *,
@@ -322,6 +428,8 @@ class LocalMem0Service:
         (`MEM0_MAX_WRITES_PER_HOUR`, default 12/hr) so active chats never spam the API.
         """
         if not self.is_available:
+            return
+        if _is_transient_noise(user_text) or _is_transient_noise(assistant_text):
             return
 
         now = time.monotonic()
@@ -396,7 +504,7 @@ class LocalMem0Service:
         every `batch_size` meaningful messages within the hourly LLM write cap.
         Returns True if a flush was scheduled.
         """
-        if not self.is_available or not (content or "").strip():
+        if not self.is_available or _is_transient_noise(content):
             return False
 
         with self._lock:
@@ -446,6 +554,7 @@ class LocalMem0Service:
         user_name: str | None = None,
         limit_user: int = 5,
         limit_chat: int = 5,
+        min_score: float = 0.35,
     ) -> str:
         """Retrieve relevant personal + group memories from local Mem0 and format as XML."""
         if not self.is_available or not (query or "").strip():
@@ -453,6 +562,24 @@ class LocalMem0Service:
 
         user_items: list[str] = []
         chat_items: list[str] = []
+        seen_norm: set[str] = set()
+
+        def _accept_item(item: dict[str, Any]) -> str | None:
+            text = str(item.get("memory") or "").strip()
+            if not text or _is_transient_noise(text):
+                return None
+            raw_score = item.get("score")
+            if raw_score is not None:
+                try:
+                    if float(raw_score) < min_score:
+                        return None
+                except (TypeError, ValueError):
+                    pass
+            norm = _normalize_fact(text)
+            if not norm or norm in seen_norm:
+                return None
+            seen_norm.add(norm)
+            return text
 
         try:
             if user_id is not None:
@@ -463,9 +590,9 @@ class LocalMem0Service:
                     limit=limit_user,
                 )
                 for item in raw_user:
-                    text = str(item.get("memory") or "").strip()
-                    if text and text not in user_items:
-                        user_items.append(text)
+                    accepted = _accept_item(item)
+                    if accepted:
+                        user_items.append(accepted)
 
             raw_chat = await asyncio.to_thread(
                 self._sync_search,
@@ -474,9 +601,9 @@ class LocalMem0Service:
                 limit=limit_chat,
             )
             for item in raw_chat:
-                text = str(item.get("memory") or "").strip()
-                if text and text not in chat_items and text not in user_items:
-                    chat_items.append(text)
+                accepted = _accept_item(item)
+                if accepted:
+                    chat_items.append(accepted)
         except Exception as exc:
             logger.debug("Mem0 search failed: %s", exc)
             return ""
@@ -535,6 +662,46 @@ class LocalMem0Service:
         except Exception as exc:
             logger.debug("Mem0 search_memories failed: %s", exc)
         return found[:limit]
+
+    async def forget_memories(
+        self,
+        chat_id: int,
+        query: str,
+        user_id: int | None = None,
+        min_score: float = 0.28,
+    ) -> list[str]:
+        """Delete matching group (and optional personal) memories from local Mem0."""
+        if not self.is_available or not (query or "").strip():
+            return []
+        deleted: list[str] = []
+        seen_norm: set[str] = set()
+        try:
+            group_del = await asyncio.to_thread(
+                self._sync_forget,
+                query,
+                agent_id=_format_chat_scope(chat_id),
+                min_score=min_score,
+            )
+            for text in group_del:
+                norm = _normalize_fact(text)
+                if norm not in seen_norm:
+                    seen_norm.add(norm)
+                    deleted.append(text)
+            if user_id is not None:
+                user_del = await asyncio.to_thread(
+                    self._sync_forget,
+                    query,
+                    user_id=_format_user_scope(chat_id, user_id),
+                    min_score=min_score,
+                )
+                for text in user_del:
+                    norm = _normalize_fact(text)
+                    if norm not in seen_norm:
+                        seen_norm.add(norm)
+                        deleted.append(text)
+        except Exception as exc:
+            logger.debug("Mem0 forget_memories failed: %s", exc)
+        return deleted
 
     async def clear_chat(self, chat_id: int) -> None:
         """Delete group memories for a chat from local Mem0."""

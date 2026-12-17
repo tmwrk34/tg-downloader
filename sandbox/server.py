@@ -47,8 +47,10 @@ MAX_OUTPUT_CHARS = 6000
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_MODEL_BYTES = 20 * 1024 * 1024
-SESSION_TTL_SECONDS = 900  # 15 minutes of inactivity
-SESSIONS_ROOT = Path(tempfile.gettempdir()) / "sessions"
+SESSION_TTL_SECONDS = max(60, int(os.getenv("SANDBOX_SESSION_TTL", "86400") or "86400"))
+SESSIONS_ROOT = Path(
+    os.getenv("SANDBOX_SESSIONS_DIR") or (Path(tempfile.gettempdir()) / "sessions")
+)
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ALLOWED_SCULTA_FORMATS = {"stl", "glb", "obj", "step", "3mf"}
 ALLOWED_FORMA_FORMATS = ALLOWED_SCULTA_FORMATS
@@ -211,7 +213,7 @@ def execute_code(
             popen_kwargs["preexec_fn"] = lambda: _set_posix_limits(eff_timeout)
 
         proc = subprocess.Popen(
-            [sys.executable, "-I", str(script_path)],
+            [sys.executable, "-B", "-s", "-E", str(script_path)],
             **popen_kwargs,
         )
 

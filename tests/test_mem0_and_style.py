@@ -328,3 +328,51 @@ async def test_nightly_ytdlp_updater_includes_ytdlp_ejs():
     assert ok is True
     assert "yt-dlp" in captured_cmd
     assert "yt-dlp-ejs" in captured_cmd
+
+
+@pytest.mark.asyncio
+async def test_mem0_forget_and_score_filter_and_noise_guard(tmp_path):
+    from types import SimpleNamespace
+
+    svc = LocalMem0Service(
+        api_key="test-key",
+        base_url="https://api.munito.ai/inference/v1",
+        model="deepseek-ai/deepseek-v4.1-flash-1017",
+        qdrant_path=tmp_path / "qdrant",
+        mem0_dir=tmp_path / "mem0",
+        enabled=True,
+    )
+
+    deleted_ids: list[str] = []
+    fake_mem = SimpleNamespace(
+        search=lambda q, **kw: {
+            "results": [
+                {"id": "m1", "memory": "Песочница не работает на втором файле", "score": 0.62},
+                {"id": "m2", "memory": "Illya loves espresso", "score": 0.12},
+            ]
+        },
+        get_all=lambda **kw: {
+            "results": [
+                {"id": "m1", "memory": "Песочница не работает на втором файле"},
+                {"id": "m3", "memory": "Старая песочница падала"},
+            ]
+        },
+        delete=lambda mid: deleted_ids.append(mid),
+    )
+    svc._memory = fake_mem
+
+    # Low-score item (0.12 < 0.35) should be excluded from memory block
+    block = await svc.build_memory_block(chat_id=-1001, query="песочница", min_score=0.35)
+    assert "Песочница не работает" in block
+    assert "espresso" not in block
+
+    # Transient error replies must not be buffered into passive or exchange extraction
+    assert (
+        svc.buffer_passive_message(-1001, 1, "Bot", "❌ AI Error: HTTP 502", batch_size=1) is False
+    )
+
+    # forget_memories deletes both semantic & keyword matches from Mem0
+    removed = await svc.forget_memories(chat_id=-1001, query="песочница", user_id=77)
+    assert "m1" in deleted_ids
+    assert "m3" in deleted_ids
+    assert any("песочница" in r.lower() for r in removed)

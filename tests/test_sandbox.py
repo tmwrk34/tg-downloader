@@ -305,3 +305,26 @@ def test_sandbox_upload_image_readable_in_python():
         assert res["stdout"] == "(40, 20)"
     finally:
         reset_session(sid)
+
+
+def test_sandbox_persistent_session_multifile_import():
+    sid = "test_multifile_import_session"
+    reset_session(sid)
+    try:
+        r1 = execute_code(
+            "open('helper_mod.py', 'w').write('def greet(x):\\n    return f\"hi_{x}\"\\n')",
+            timeout=5,
+            session_id=sid,
+        )
+        assert r1["ok"] is True
+        assert "helper_mod.py" in r1["workspace_files"]
+
+        r2 = execute_code(
+            "import helper_mod\nprint(helper_mod.greet('bard'))",
+            timeout=5,
+            session_id=sid,
+        )
+        assert r2["ok"] is True
+        assert r2["stdout"] == "hi_bard"
+    finally:
+        reset_session(sid)

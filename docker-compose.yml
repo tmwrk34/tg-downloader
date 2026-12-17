@@ -49,6 +49,11 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=256m,noexec,nosuid,nodev
+    volumes:
+      - sandbox_sessions:/sessions
+    environment:
+      - SANDBOX_SESSIONS_DIR=/sessions
+      - SANDBOX_SESSION_TTL=86400
     cap_drop:
       - ALL
     security_opt:
@@ -122,6 +127,7 @@ services:
 volumes:
   bot_downloads:
   bot_api_data:
+  sandbox_sessions:
 
 networks:
   sandbox_net:

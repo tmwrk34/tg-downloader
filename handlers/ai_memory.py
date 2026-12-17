@@ -132,17 +132,22 @@ async def memory_command_handler(message: Message, command: CommandObject | None
             return
         removed_memories = await bot.munito_service.forget_memory(chat_id, rest)
         removed_dossier_traits = await bot.munito_service.forget_dossier_traits(chat_id, rest)
-        total = len(removed_memories) + len(removed_dossier_traits)
+        removed_mem0 = await bot.munito_service.mem0_service.forget_memories(
+            chat_id, rest, user_id=user_id
+        )
+        total = len(removed_memories) + len(removed_dossier_traits) + len(removed_mem0)
         if total == 0:
             await safe_reply(
                 message,
-                f"ℹ️ Nothing found to forget matching <code>{html.escape(rest)}</code> in lore or dossiers.",
+                f"ℹ️ Nothing found to forget matching <code>{html.escape(rest)}</code> in lore, Mem0, or dossiers.",
                 parse_mode="HTML",
             )
             return
         lines = [f"🗑 <b>Forgotten {total} items matching</b> <code>{html.escape(rest)}</code>:"]
         for m in removed_memories:
             lines.append(f"• [Lore/Episode] {html.escape(m.content)}")
+        for m0 in removed_mem0:
+            lines.append(f"• [Mem0] {html.escape(m0)}")
         for dt in removed_dossier_traits:
             lines.append(f"• [Dossier: {html.escape(dt['user_name'])}] {html.escape(dt['trait'])}")
         await safe_reply(message, "\n".join(lines), parse_mode="HTML")

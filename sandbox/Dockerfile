@@ -29,7 +29,8 @@ WORKDIR /sandbox
 COPY server.py /sandbox/server.py
 
 RUN useradd -m -u 1001 sandboxuser && \
-    chown -R sandboxuser:sandboxuser /sandbox
+    mkdir -p /sessions && \
+    chown -R sandboxuser:sandboxuser /sandbox /sessions
 
 USER sandboxuser
 
