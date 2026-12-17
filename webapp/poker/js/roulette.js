@@ -1,7 +1,7 @@
 // Full European Single-Zero (0–36) Roulette with Canvas Wheel Animation & Full Betting Felt (v8)
 
-import { haptic } from "./fx.js?v=9";
-import { t } from "./i18n.js?v=9";
+import { haptic } from "./fx.js?v=10";
+import { t } from "./i18n.js?v=10";
 
 const WHEEL_ORDER = [
     0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20,
@@ -26,6 +26,14 @@ let activeBets = []; // [{ key, type, value, label, amount }]
 let lastSpinBets = [];
 let spinHistory = [];
 let isSpinning = false;
+
+// Multiplayer WebSocket & 30s dealer timer state
+let rlWs = null;
+let rlReconnectTimer = null;
+let rlRoomState = null; // { stage, betting_seconds, betting_deadline, players, players_count, ready_count, viewer_is_ready }
+let rlDealerTicker = null;
+let rlCountdownEndMs = 0;
+let rlBettingTotalSec = 30;
 
 // Wheel animation state
 let wheelAngle = -Math.PI / 2;
@@ -165,6 +173,177 @@ function totalWagered() {
     return activeBets.reduce((sum, b) => sum + b.amount, 0);
 }
 
+function escapeHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function sendRlWs(payload) {
+    if (rlWs && rlWs.readyState === WebSocket.OPEN) {
+        rlWs.send(JSON.stringify(payload));
+        return true;
+    }
+    return false;
+}
+
+function syncBetsToServer() {
+    sendRlWs({
+        action: "set_bets",
+        bets: activeBets.map((b) => ({
+            type: b.type,
+            value: b.value,
+            amount: b.amount,
+        })),
+    });
+}
+
+export function connectRouletteWs() {
+    disconnectRouletteWs();
+    const initData = deps.getInitData();
+    const chatId = deps.getChatId();
+    if (!initData || !chatId) return;
+
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const params = new URLSearchParams({
+        chat_id: String(chatId),
+        init_data: initData,
+    });
+    rlWs = new WebSocket(`${protocol}//${window.location.host}/ws/roulette?${params.toString()}`);
+
+    rlWs.onmessage = (event) => {
+        try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "state") {
+                handleRoomState(msg.data);
+            } else if (msg.type === "spin") {
+                handleMultiplayerSpin(msg.data);
+            } else if (msg.type === "notify") {
+                deps.showNotice(msg.message, Boolean(msg.success));
+            }
+        } catch (_) {}
+    };
+
+    rlWs.onclose = () => {
+        if (!rlWs) return;
+        clearTimeout(rlReconnectTimer);
+        rlReconnectTimer = setTimeout(() => {
+            const view = document.getElementById("view-roulette");
+            if (view && !view.classList.contains("hidden")) {
+                connectRouletteWs();
+            }
+        }, 3000);
+    };
+}
+
+export function disconnectRouletteWs() {
+    clearTimeout(rlReconnectTimer);
+    if (rlDealerTicker) {
+        clearInterval(rlDealerTicker);
+        rlDealerTicker = null;
+    }
+    if (rlWs) {
+        rlWs.onclose = null;
+        rlWs.close();
+        rlWs = null;
+    }
+}
+
+function handleRoomState(state) {
+    rlRoomState = state;
+    if (typeof state.wallet_balance === "number" && !isSpinning) {
+        deps.setBalance(state.wallet_balance);
+    }
+    if (Array.isArray(state.history)) {
+        spinHistory = state.history;
+        renderHistory();
+    }
+
+    rlBettingTotalSec = Number(state.betting_seconds || 30);
+    if (state.stage === "betting" && state.betting_remaining > 0) {
+        rlCountdownEndMs = Date.now() + state.betting_remaining * 1000;
+        startDealerTicker();
+    } else {
+        stopDealerTicker();
+    }
+
+    renderDealerBar();
+    renderPlayersStrip();
+    renderBetUI();
+}
+
+function startDealerTicker() {
+    if (rlDealerTicker) clearInterval(rlDealerTicker);
+    renderDealerBar();
+    rlDealerTicker = setInterval(renderDealerBar, 250);
+}
+
+function stopDealerTicker() {
+    if (rlDealerTicker) {
+        clearInterval(rlDealerTicker);
+        rlDealerTicker = null;
+    }
+}
+
+function renderDealerBar() {
+    const statusEl = document.getElementById("rl-dealer-status");
+    const pillEl = document.getElementById("rl-timer-pill");
+    const trackEl = document.getElementById("rl-timer-track");
+    const fillEl = document.getElementById("rl-timer-fill");
+    if (!statusEl) return;
+
+    const stage = isSpinning ? "spinning" : rlRoomState?.stage || "waiting";
+
+    if (stage === "spinning") {
+        statusEl.textContent = t("rlDealerClosed");
+        if (pillEl) pillEl.classList.add("hidden");
+        if (trackEl) trackEl.classList.add("hidden");
+        return;
+    }
+
+    if (stage === "betting") {
+        const remMs = Math.max(0, rlCountdownEndMs - Date.now());
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / (rlBettingTotalSec * 1000)) * 100));
+        statusEl.textContent = t("rlDealerBetting", remSec);
+        if (pillEl) {
+            pillEl.textContent = `${remSec}s`;
+            pillEl.classList.remove("hidden");
+            pillEl.classList.toggle("urgent", remSec <= 5);
+        }
+        if (trackEl) trackEl.classList.remove("hidden");
+        if (fillEl) {
+            fillEl.style.width = `${pct}%`;
+            fillEl.classList.toggle("urgent", remSec <= 5);
+        }
+        return;
+    }
+
+    statusEl.textContent = t("rlDealerWaiting");
+    if (pillEl) pillEl.classList.add("hidden");
+    if (trackEl) trackEl.classList.add("hidden");
+}
+
+function renderPlayersStrip() {
+    const strip = document.getElementById("rl-players-strip");
+    if (!strip) return;
+    const players = rlRoomState?.players || [];
+    if (players.length === 0) {
+        strip.classList.add("hidden");
+        return;
+    }
+    strip.classList.remove("hidden");
+    strip.innerHTML = players
+        .map((p) => {
+            const ready = p.is_ready ? " ✓" : "";
+            const betStr = p.total_bet > 0 ? ` · ${p.total_bet} 🪙` : "";
+            return `<span class="rl-player-chip ${p.is_ready ? "ready" : ""}">${escapeHtml(p.display_name)}${betStr}${ready}</span>`;
+        })
+        .join("");
+}
+
 function addBet(type, value, label) {
     if (isSpinning) return;
     const balance = deps.getBalance();
@@ -181,6 +360,7 @@ function addBet(type, value, label) {
     }
     haptic("impact", "light");
     renderBetUI();
+    syncBetsToServer();
 }
 
 export function tapRouletteNumber(num) {
@@ -230,6 +410,7 @@ export function undoRouletteBet() {
     activeBets.pop();
     haptic("select");
     renderBetUI();
+    syncBetsToServer();
 }
 
 export function clearRouletteBets() {
@@ -239,6 +420,7 @@ export function clearRouletteBets() {
     updateSplitHint();
     haptic("select");
     renderBetUI();
+    syncBetsToServer();
 }
 
 export function rebetRoulette() {
@@ -251,6 +433,7 @@ export function rebetRoulette() {
     activeBets = lastSpinBets.map((b) => ({ ...b }));
     haptic("impact", "light");
     renderBetUI();
+    syncBetsToServer();
 }
 
 export function doubleRouletteBets() {
@@ -265,12 +448,14 @@ export function doubleRouletteBets() {
     });
     haptic("impact", "medium");
     renderBetUI();
+    syncBetsToServer();
 }
 
 export function removeRouletteBetByKey(key) {
     if (isSpinning) return;
     activeBets = activeBets.filter((b) => b.key !== key);
     renderBetUI();
+    syncBetsToServer();
 }
 
 function renderBetUI() {
@@ -311,8 +496,21 @@ function renderBetUI() {
 
     const spinBtn = document.getElementById("rl-spin-btn");
     if (spinBtn) {
-        spinBtn.disabled = isSpinning || activeBets.length === 0;
-        spinBtn.textContent = isSpinning ? t("rlSpinning") : `🎡 ${t("rlSpin")}`;
+        const playersCount = rlRoomState?.players_count || 1;
+        const readyCount = rlRoomState?.ready_count || 0;
+        const tableHasBets = (rlRoomState?.total_table_bet || 0) > 0 || activeBets.length > 0;
+        if (isSpinning) {
+            spinBtn.disabled = true;
+            spinBtn.textContent = t("rlSpinning");
+        } else if (playersCount >= 2) {
+            spinBtn.disabled = !tableHasBets;
+            spinBtn.textContent = rlRoomState?.viewer_is_ready
+                ? t("rlReadyActiveBtn", readyCount, playersCount)
+                : t("rlReadyBtn", readyCount, playersCount);
+        } else {
+            spinBtn.disabled = activeBets.length === 0;
+            spinBtn.textContent = `🎡 ${t("rlSpin")}`;
+        }
     }
 }
 
@@ -329,8 +527,113 @@ export function renderHistory() {
         .join("");
 }
 
+async function handleMultiplayerSpin(result) {
+    if (isSpinning) return;
+    isSpinning = true;
+    stopDealerTicker();
+    highlightPocketIdx = -1;
+
+    if (activeBets.length > 0) {
+        lastSpinBets = activeBets.map((b) => ({ ...b }));
+    }
+    const myBet = Number(result.my_bet || 0);
+    if (myBet > 0) {
+        deps.setBalance(Math.max(0, deps.getBalance() - myBet));
+    }
+
+    renderDealerBar();
+    renderBetUI();
+    haptic("impact", "heavy");
+
+    canDismissOverlay = false;
+    clearTimeout(overlayDismissTimer);
+    const overlay = document.getElementById("rl-spin-overlay");
+    const resultBadge = document.getElementById("rl-result-badge");
+    const outcomeEl = document.getElementById("rl-overlay-outcome");
+    const tableResEl = document.getElementById("rl-overlay-table-results");
+    if (resultBadge) resultBadge.classList.add("hidden");
+    if (outcomeEl) outcomeEl.classList.add("hidden");
+    if (tableResEl) tableResEl.classList.add("hidden");
+    if (overlay) overlay.classList.remove("hidden");
+
+    await animateWheelToNumber(result.winning_number);
+
+    isSpinning = false;
+    if (typeof result.balance === "number") {
+        deps.setBalance(result.balance);
+    }
+    spinHistory = result.history || spinHistory;
+    renderHistory();
+    showResultBadge(result.winning_number, result.color);
+
+    const myPayout = Number(result.my_payout || 0);
+    const myNet = Number(result.my_net_delta || 0);
+    if (myBet === 0) {
+        if (outcomeEl) {
+            outcomeEl.textContent = t("rlSpectatorOutcome", result.winning_number);
+            outcomeEl.className = "rl-overlay-outcome";
+        }
+    } else if (myPayout > 0) {
+        if (outcomeEl) {
+            outcomeEl.textContent = t("rlWinToast", result.winning_number, myPayout, myNet);
+            outcomeEl.className = "rl-overlay-outcome win";
+        }
+        const fxLayer = document.getElementById("rl-fx-layer");
+        if (fxLayer) spawnRouletteConfetti(fxLayer);
+        haptic("notify", "success");
+    } else {
+        if (outcomeEl) {
+            outcomeEl.textContent = t("rlLoseToast", result.winning_number, myBet);
+            outcomeEl.className = "rl-overlay-outcome lose";
+        }
+        haptic("notify", "warning");
+    }
+
+    // Show table-wide player results if multiple players participated
+    const tableResults = result.table_results || [];
+    if (tableResEl && tableResults.length > 0) {
+        tableResEl.innerHTML = tableResults
+            .map((r) => {
+                const sign = r.net_delta >= 0 ? "+" : "";
+                const cls = r.net_delta > 0 ? "pos" : r.net_delta < 0 ? "neg" : "";
+                return `<span class="rl-tr-item ${cls}">${escapeHtml(r.display_name)}: ${sign}${r.net_delta} 🪙</span>`;
+            })
+            .join("");
+        tableResEl.classList.remove("hidden");
+    }
+
+    activeBets = [];
+    renderDealerBar();
+    renderBetUI();
+    deps.onSpinComplete();
+
+    canDismissOverlay = true;
+    overlayDismissTimer = setTimeout(() => {
+        dismissRouletteOverlay();
+    }, 1900);
+}
+
 export async function spinRoulette() {
     if (isSpinning) return;
+    const playersCount = rlRoomState?.players_count || 1;
+
+    // Prefer live multiplayer WebSocket when connected
+    if (rlWs && rlWs.readyState === WebSocket.OPEN) {
+        if (playersCount >= 2) {
+            sendRlWs({ action: "toggle_ready" });
+            haptic("select");
+            return;
+        }
+        if (!activeBets.length) {
+            deps.showNotice(t("rlNoBets"), false);
+            return;
+        }
+        syncBetsToServer();
+        sendRlWs({ action: "spin_now" });
+        return;
+    }
+
+    // REST fallback if WS is momentarily unavailable
     if (!activeBets.length) {
         deps.showNotice(t("rlNoBets"), false);
         return;
@@ -342,11 +645,6 @@ export async function spinRoulette() {
         return;
     }
 
-    isSpinning = true;
-    highlightPocketIdx = -1;
-    renderBetUI();
-    haptic("impact", "heavy");
-
     const initData = deps.getInitData();
     const chatId = deps.getChatId();
     const payloadBets = activeBets.map((b) => ({
@@ -355,7 +653,6 @@ export async function spinRoulette() {
         amount: b.amount,
     }));
 
-    let result;
     try {
         const resp = await fetch("/api/roulette/spin", {
             method: "POST",
@@ -365,79 +662,21 @@ export async function spinRoulette() {
             },
             body: JSON.stringify({ chat_id: chatId, bets: payloadBets }),
         });
-        result = await resp.json();
+        const result = await resp.json();
         if (!resp.ok) {
-            isSpinning = false;
-            renderBetUI();
             deps.showNotice(result.error || t("error"), false);
             return;
         }
+        await handleMultiplayerSpin({
+            ...result,
+            my_bet: result.total_bet,
+            my_payout: result.total_payout,
+            my_net_delta: result.net_delta,
+            table_results: [],
+        });
     } catch (_) {
-        isSpinning = false;
-        renderBetUI();
         deps.showNotice(t("error"), false);
-        return;
     }
-
-    lastSpinBets = activeBets.map((b) => ({ ...b }));
-    // Deduct wager visually right as wheel launches
-    deps.setBalance(Math.max(0, deps.getBalance() - total));
-
-    // Bring enlarged wheel to the foreground spotlight overlay!
-    canDismissOverlay = false;
-    clearTimeout(overlayDismissTimer);
-    const overlay = document.getElementById("rl-spin-overlay");
-    const resultBadge = document.getElementById("rl-result-badge");
-    const outcomeEl = document.getElementById("rl-overlay-outcome");
-    if (resultBadge) resultBadge.classList.add("hidden");
-    if (outcomeEl) outcomeEl.classList.add("hidden");
-    if (overlay) overlay.classList.remove("hidden");
-
-    await animateWheelToNumber(result.winning_number);
-
-    // Reveal outcome on spotlight overlay
-    isSpinning = false;
-    deps.setBalance(result.balance);
-    spinHistory = result.history || spinHistory;
-    renderHistory();
-    showResultBadge(result.winning_number, result.color);
-
-    const lastSummary = document.getElementById("rl-last-summary");
-    if (lastSummary) {
-        const clrLbl =
-            result.color === "green" ? t("rlZero") : result.color === "red" ? t("rlRed") : t("rlBlack");
-        lastSummary.textContent = `#${result.winning_number} · ${clrLbl}`;
-    }
-
-    if (result.total_payout > 0) {
-        const winText = t("rlWinToast", result.winning_number, result.total_payout, result.net_delta);
-        if (outcomeEl) {
-            outcomeEl.textContent = winText;
-            outcomeEl.className = "rl-overlay-outcome win";
-        }
-        const fxLayer = document.getElementById("rl-fx-layer");
-        if (fxLayer) {
-            spawnRouletteConfetti(fxLayer);
-        }
-        haptic("notify", "success");
-    } else {
-        const loseText = t("rlLoseToast", result.winning_number, result.total_bet);
-        if (outcomeEl) {
-            outcomeEl.textContent = loseText;
-            outcomeEl.className = "rl-overlay-outcome lose";
-        }
-        haptic("notify", "warning");
-    }
-
-    activeBets = [];
-    renderBetUI();
-    deps.onSpinComplete();
-
-    // Let user admire the winning pocket for 1.8s (or tap early to return to table)
-    canDismissOverlay = true;
-    overlayDismissTimer = setTimeout(() => {
-        dismissRouletteOverlay();
-    }, 1850);
 }
 
 function showResultBadge(num, color) {
@@ -701,6 +940,8 @@ function renderWheelOnCanvas(canvas, showNumbers) {
 }
 
 export function rerenderRouletteTranslations() {
+    renderDealerBar();
+    renderPlayersStrip();
     renderBetUI();
     renderHistory();
     updateSplitHint();

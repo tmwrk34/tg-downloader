@@ -1,6 +1,6 @@
 // Casino Hub, Shared Wallet + Daily Payday, Leaderboard, and Poker Room Lobby (v8)
 
-import { t } from "./i18n.js?v=9";
+import { t } from "./i18n.js?v=10";
 
 let deps = {
     getInitData: () => "",
@@ -98,6 +98,11 @@ export async function loadCasinoProfile() {
         const pokerMeta = document.getElementById("mode-poker-meta");
         if (pokerMeta) {
             pokerMeta.textContent = `${data.poker_rooms_count || 1} • ${data.poker_players_count || 0} 👥`;
+        }
+        const rlMeta = document.getElementById("mode-roulette-meta");
+        if (rlMeta) {
+            rlMeta.textContent =
+                data.roulette_players_count > 0 ? `${data.roulette_players_count} 👥` : "35:1";
         }
 
         const profitEl = document.getElementById("hub-my-profit");

@@ -15,9 +15,12 @@ Supports authentic casino bets and exact payout odds:
 
 from __future__ import annotations
 
+import asyncio
 import secrets
+import time
 from collections import deque
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 from typing import Any
 
 # Authentic European single-zero wheel sequence (clockwise)
@@ -291,11 +294,252 @@ def spin_european_wheel(
 
 __all__ = [
     "BLACK_NUMBERS",
+    "DEFAULT_ROULETTE_BETTING_SECONDS",
     "EUROPEAN_WHEEL_ORDER",
     "RED_NUMBERS",
+    "RouletteRoom",
+    "RouletteSeatPlayer",
     "RouletteTableHistory",
     "ValidatedBet",
     "number_color",
     "parse_and_validate_bets",
     "spin_european_wheel",
 ]
+
+
+DEFAULT_ROULETTE_BETTING_SECONDS = 30.0
+DEFAULT_ROULETTE_SPIN_DURATION_SECONDS = 6.2
+
+
+@dataclass
+class RouletteSeatPlayer:
+    user_id: int
+    display_name: str
+    username: str | None = None
+    bets: list[ValidatedBet] = field(default_factory=list)
+    is_ready: bool = False
+
+    @property
+    def total_bet(self) -> int:
+        return sum(b.amount for b in self.bets)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "user_id": self.user_id,
+            "display_name": self.display_name,
+            "total_bet": self.total_bet,
+            "bets_count": len(self.bets),
+            "is_ready": self.is_ready,
+        }
+
+
+class RouletteRoom:
+    """
+    Shared multiplayer European Roulette table for a chat.
+    - Tracks all connected players at the table.
+    - Starts a 30-second dealer betting countdown as soon as the first bet is placed.
+    - Spins automatically when the countdown expires, immediately when a solo player
+      clicks Spin, or early when all seated players click Ready.
+    """
+
+    def __init__(
+        self,
+        chat_id: int,
+        *,
+        betting_seconds: float = DEFAULT_ROULETTE_BETTING_SECONDS,
+        spin_duration_seconds: float = DEFAULT_ROULETTE_SPIN_DURATION_SECONDS,
+        on_state_change: Callable[[RouletteRoom], Coroutine[Any, Any, None]] | None = None,
+        on_spin_trigger: Callable[[RouletteRoom], Coroutine[Any, Any, None]] | None = None,
+    ) -> None:
+        self.chat_id = chat_id
+        self.betting_seconds = betting_seconds
+        self.spin_duration_seconds = spin_duration_seconds
+        self._on_state_change = on_state_change
+        self._on_spin_trigger = on_spin_trigger
+
+        self.stage: str = "waiting"  # waiting | betting | spinning
+        self.betting_deadline: float | None = None
+        self.players: dict[int, RouletteSeatPlayer] = {}
+        self._timer_task: asyncio.Task[None] | None = None
+        self._reset_task: asyncio.Task[None] | None = None
+        self.last_spin: dict[str, Any] | None = None
+
+    def join(self, user_id: int, display_name: str, username: str | None = None) -> None:
+        existing = self.players.get(user_id)
+        if existing:
+            existing.display_name = display_name or existing.display_name
+            existing.username = username if username is not None else existing.username
+        else:
+            self.players[user_id] = RouletteSeatPlayer(
+                user_id=user_id,
+                display_name=display_name or f"Player {user_id}",
+                username=username,
+            )
+
+    def leave(self, user_id: int) -> None:
+        self.players.pop(user_id, None)
+        if self.stage == "betting" and not self.has_any_bets():
+            self._cancel_betting_timer()
+            self.stage = "waiting"
+            self.betting_deadline = None
+
+    def has_any_bets(self) -> bool:
+        return any(p.total_bet > 0 for p in self.players.values())
+
+    def set_player_bets(
+        self,
+        user_id: int,
+        raw_bets: list[dict[str, Any]],
+        *,
+        max_balance: int | None = None,
+    ) -> tuple[bool, str]:
+        if self.stage == "spinning":
+            return False, "Ставки закрыты — колесо уже крутится!"
+        player = self.players.get(user_id)
+        if player is None:
+            return False, "Вы не за столом рулетки."
+
+        if not raw_bets:
+            player.bets = []
+            player.is_ready = False
+            if self.stage == "betting" and not self.has_any_bets():
+                self._cancel_betting_timer()
+                self.stage = "waiting"
+                self.betting_deadline = None
+            return True, "Ставки очищены."
+
+        validated, err = parse_and_validate_bets(raw_bets)
+        if err:
+            return False, err
+
+        total = sum(b.amount for b in validated)
+        if max_balance is not None and total > max_balance:
+            return False, f"Недостаточно кредитов (баланс: {max_balance} 🪙)."
+
+        player.bets = validated
+        if self.stage == "waiting":
+            self.stage = "betting"
+            self._start_betting_timer()
+        return True, "OK"
+
+    def toggle_ready(self, user_id: int) -> tuple[bool, str, bool]:
+        """Toggle player's ready state. Returns `(ok, msg, should_spin_now)`."""
+        if self.stage == "spinning":
+            return False, "Колесо уже крутится!", False
+        player = self.players.get(user_id)
+        if player is None:
+            return False, "Вы не за столом.", False
+        if not self.has_any_bets():
+            return False, "Сначала сделайте хотя бы одну ставку!", False
+
+        player.is_ready = not player.is_ready
+        all_ready = len(self.players) > 0 and all(p.is_ready for p in self.players.values())
+        if all_ready:
+            return True, "Все готовы! Дилер запускает рулетку!", True
+        return True, "Готовность обновлена.", False
+
+    def can_spin_immediately(self, user_id: int) -> tuple[bool, str]:
+        if self.stage == "spinning":
+            return False, "Колесо уже крутится!"
+        if not self.has_any_bets():
+            return False, "Сделайте хотя бы одну ставку!"
+        if len(self.players) <= 1:
+            return True, "OK"
+        # Multiplayer: allow immediate spin only if everyone is ready
+        player = self.players.get(user_id)
+        if player:
+            player.is_ready = True
+        if all(p.is_ready for p in self.players.values()):
+            return True, "OK"
+        return False, "Ждём других игроков или окончания таймера дилера (30с)."
+
+    def _start_betting_timer(self) -> None:
+        self._cancel_betting_timer()
+        self.betting_deadline = time.time() + self.betting_seconds
+        try:
+            loop = asyncio.get_running_loop()
+            self._timer_task = loop.create_task(self._betting_countdown_coro())
+        except RuntimeError:
+            self._timer_task = None
+
+    def _cancel_betting_timer(self) -> None:
+        if self._timer_task and not self._timer_task.done():
+            self._timer_task.cancel()
+        self._timer_task = None
+
+    async def _betting_countdown_coro(self) -> None:
+        try:
+            await asyncio.sleep(self.betting_seconds)
+            if self.stage == "betting" and self.has_any_bets() and self._on_spin_trigger:
+                await self._on_spin_trigger(self)
+        except asyncio.CancelledError:
+            return
+
+    def begin_spin_lock(self) -> dict[int, list[ValidatedBet]]:
+        """Transition room to `spinning` and snapshot all players' bets."""
+        self._cancel_betting_timer()
+        self.stage = "spinning"
+        self.betting_deadline = None
+        snapshot = {uid: list(p.bets) for uid, p in self.players.items() if p.bets}
+        return snapshot
+
+    def schedule_post_spin_reset(self) -> None:
+        if self._reset_task and not self._reset_task.done():
+            self._reset_task.cancel()
+        try:
+            loop = asyncio.get_running_loop()
+            self._reset_task = loop.create_task(self._post_spin_reset_coro())
+        except RuntimeError:
+            self._finish_spin_reset()
+
+    def _finish_spin_reset(self) -> None:
+        self.stage = "waiting"
+        self.betting_deadline = None
+        for p in self.players.values():
+            p.bets = []
+            p.is_ready = False
+
+    async def _post_spin_reset_coro(self) -> None:
+        try:
+            await asyncio.sleep(self.spin_duration_seconds)
+            self._finish_spin_reset()
+            if self._on_state_change:
+                await self._on_state_change(self)
+        except asyncio.CancelledError:
+            return
+
+    def close(self) -> None:
+        self._cancel_betting_timer()
+        if self._reset_task and not self._reset_task.done():
+            self._reset_task.cancel()
+        self._reset_task = None
+
+    def to_state_dict(
+        self,
+        *,
+        history: list[dict[str, Any]],
+        viewer_user_id: int | None = None,
+        wallet_balance: int | None = None,
+    ) -> dict[str, Any]:
+        remaining = 0.0
+        if self.stage == "betting" and self.betting_deadline is not None:
+            remaining = max(0.0, self.betting_deadline - time.time())
+        viewer = self.players.get(viewer_user_id) if viewer_user_id is not None else None
+        return {
+            "chat_id": self.chat_id,
+            "stage": self.stage,
+            "betting_seconds": self.betting_seconds,
+            "betting_remaining": round(remaining, 2),
+            "betting_deadline": self.betting_deadline,
+            "players": [p.to_public_dict() for p in self.players.values()],
+            "players_count": len(self.players),
+            "ready_count": sum(1 for p in self.players.values() if p.is_ready),
+            "total_table_bet": sum(p.total_bet for p in self.players.values()),
+            "viewer_is_ready": bool(viewer.is_ready) if viewer else False,
+            "viewer_bets": [
+                {"type": b.bet_type, "value": b.value, "amount": b.amount}
+                for b in (viewer.bets if viewer else [])
+            ],
+            "wallet_balance": wallet_balance,
+            "history": history,
+        }

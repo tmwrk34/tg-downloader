@@ -1,4 +1,4 @@
-// Telegram WebApp Tavern Casino Client Entrypoint (v9 • Polished Casino Hub + Spotlight Roulette)
+// Telegram WebApp Tavern Casino Client Entrypoint (v10 • Multiplayer Roulette + Casino Hub)
 
 import {
     animatePotCounter,
@@ -6,7 +6,7 @@ import {
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=9";
+} from "./js/fx.js?v=10";
 import {
     createCustomPokerRoom,
     getWalletBalance,
@@ -17,14 +17,14 @@ import {
     rerenderHubTranslations,
     selectBlindsPreset,
     setLocalWalletBalance,
-} from "./js/hub.js?v=9";
+} from "./js/hub.js?v=10";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=9";
+} from "./js/i18n.js?v=10";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -34,9 +34,11 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=9";
+} from "./js/raise.js?v=10";
 import {
     clearRouletteBets,
+    connectRouletteWs,
+    disconnectRouletteWs,
     dismissRouletteOverlay,
     doubleRouletteBets,
     drawWheel,
@@ -51,8 +53,8 @@ import {
     spinRoulette,
     tapRouletteNumber,
     undoRouletteBet,
-} from "./js/roulette.js?v=9";
-import { syncTurnTimer } from "./js/timer.js?v=9";
+} from "./js/roulette.js?v=10";
+import { syncTurnTimer } from "./js/timer.js?v=10";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -178,12 +180,14 @@ function disconnectPokerWs() {
 
 async function openHub() {
     disconnectPokerWs();
+    disconnectRouletteWs();
     showView("hub");
     await Promise.all([loadCasinoProfile(), loadLeaderboard()]);
 }
 
 async function openPokerLobby() {
     disconnectPokerWs();
+    disconnectRouletteWs();
     showView("poker_lobby");
     await Promise.all([loadCasinoProfile(), loadPokerRooms()]);
 }
@@ -192,6 +196,7 @@ async function openRoulette() {
     disconnectPokerWs();
     showView("roulette");
     await Promise.all([loadCasinoProfile(), loadRouletteHistory()]);
+    connectRouletteWs();
     requestAnimationFrame(() => drawWheel());
 }
 

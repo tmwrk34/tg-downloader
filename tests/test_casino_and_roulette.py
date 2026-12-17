@@ -164,3 +164,74 @@ def test_multi_room_poker_manager():
     rooms_after = mgr.list_poker_rooms(-777)
     assert len(rooms_after) == 2
     assert mgr.get_or_create_room_for_chat(-777, custom.room_id) is custom
+
+
+@pytest.mark.asyncio
+async def test_multiplayer_roulette_room_30s_dealer_timer_and_ready():
+    import asyncio
+
+    from services.games.roulette import RouletteRoom
+
+    triggered = asyncio.Event()
+
+    async def _on_spin(r: RouletteRoom) -> None:
+        triggered.set()
+
+    room = RouletteRoom(
+        chat_id=-500,
+        betting_seconds=0.15,
+        spin_duration_seconds=0.05,
+        on_spin_trigger=_on_spin,
+    )
+    try:
+        room.join(1, "Illya")
+        room.join(2, "Cipher")
+        assert room.stage == "waiting"
+
+        # First player places a bet -> dealer starts countdown
+        ok, _ = room.set_player_bets(
+            1, [{"type": "red", "value": "red", "amount": 50}], max_balance=1000
+        )
+        assert ok is True
+        assert room.stage == "betting"
+        assert room.betting_deadline is not None
+
+        # Second player joins with a bet; cannot spin immediately until both ready or timer expires
+        ok2, _ = room.set_player_bets(
+            2, [{"type": "straight", "value": "17", "amount": 25}], max_balance=1000
+        )
+        assert ok2 is True
+        can_now, _ = room.can_spin_immediately(1)
+        assert can_now is False
+
+        # Wait for dealer countdown to close bets and trigger spin
+        await asyncio.wait_for(triggered.wait(), timeout=1.5)
+        snap = room.begin_spin_lock()
+        assert set(snap.keys()) == {1, 2}
+        assert room.stage == "spinning"
+    finally:
+        room.close()
+
+
+def test_multiplayer_roulette_solo_spin_and_all_ready():
+    from services.games.roulette import RouletteRoom
+
+    room = RouletteRoom(chat_id=-501, betting_seconds=30.0)
+    try:
+        room.join(1, "Illya")
+        ok, _ = room.set_player_bets(
+            1, [{"type": "black", "value": "black", "amount": 25}], max_balance=500
+        )
+        assert ok is True
+        # Solo player can spin immediately without waiting 30s
+        can_solo, _ = room.can_spin_immediately(1)
+        assert can_solo is True
+
+        # Add second player: toggling ready on both triggers early spin
+        room.join(2, "Cipher")
+        ok_r1, _, spin1 = room.toggle_ready(1)
+        assert ok_r1 is True and spin1 is False
+        ok_r2, _, spin2 = room.toggle_ready(2)
+        assert ok_r2 is True and spin2 is True
+    finally:
+        room.close()

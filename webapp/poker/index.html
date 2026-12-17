@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Tavern Casino • Poker & Roulette</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
     <div id="app">
@@ -70,7 +70,7 @@
                         <div class="mode-card-bg" aria-hidden="true">0 · 32 · 15</div>
                         <div class="mode-card-head">
                             <span class="mode-icon">🎡</span>
-                            <span class="mode-pill gold">35:1</span>
+                            <span id="mode-roulette-meta" class="mode-pill gold">35:1</span>
                         </div>
                         <div id="mode-roulette-title" class="mode-title">Европейская Рулетка</div>
                         <div id="mode-roulette-desc" class="mode-desc">0–36 • Прямые 35:1, сплит, стрит, каре, дюжины</div>
@@ -285,16 +285,23 @@
             </header>
 
             <div class="scroll-body rl-body">
-                <!-- Compact Mini-Wheel + History Header (during betting) -->
+                <!-- Compact Mini-Wheel + Live Dealer Timer + Players Header -->
                 <div class="rl-compact-bar">
                     <div class="rl-mini-wheel-wrap">
-                        <canvas id="rl-mini-wheel-canvas" class="rl-mini-wheel-canvas" width="84" height="84"></canvas>
+                        <canvas id="rl-mini-wheel-canvas" class="rl-mini-wheel-canvas" width="68" height="68"></canvas>
                     </div>
                     <div class="rl-compact-info">
-                        <div id="rl-last-summary" class="rl-last-summary">0–36 · European Single-Zero</div>
+                        <div class="rl-dealer-row">
+                            <span id="rl-dealer-status" class="rl-last-summary">🎩 Дилер ждёт ставок…</span>
+                            <span id="rl-timer-pill" class="rl-timer-pill hidden">30с</span>
+                        </div>
+                        <div class="rl-timer-track hidden" id="rl-timer-track">
+                            <div id="rl-timer-fill" class="rl-timer-fill" style="width: 100%"></div>
+                        </div>
                         <div id="rl-history" class="rl-history"></div>
                     </div>
                 </div>
+                <div id="rl-players-strip" class="rl-players-strip hidden"></div>
 
                 <!-- Inside Bet Type Selector (Straight 35:1, Split 17:1, Street 11:1, Corner 8:1) -->
                 <div class="rl-mode-bar">
@@ -377,6 +384,7 @@
                         <div id="rl-result-badge" class="rl-result-badge hidden"></div>
                     </div>
                     <div id="rl-overlay-outcome" class="rl-overlay-outcome hidden"></div>
+                    <div id="rl-overlay-table-results" class="rl-overlay-table-results hidden"></div>
                 </div>
             </div>
 
@@ -404,6 +412,6 @@
         </section>
     </div>
 
-    <script type="module" src="app.js?v=9"></script>
+    <script type="module" src="app.js?v=10"></script>
 </body>
 </html>

@@ -105,7 +105,7 @@ async def cmd_start(
         if (not allowed or target_chat_id in allowed) and public_url:
             webapp_url = (
                 f"{public_url.rstrip('/')}/poker/index.html"
-                f"?v=9&mode={deeplink_mode}&chat_id={target_chat_id}"
+                f"?v=10&mode={deeplink_mode}&chat_id={target_chat_id}"
             )
             btn_label = {
                 "poker": "🃏 Открыть покер",
