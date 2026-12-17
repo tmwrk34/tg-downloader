@@ -579,6 +579,67 @@ class MunitoAIService(AIChatStorageMixin, SQLiteWALService):
             logger.warning("Munito STT transcription failed: %s", exc)
             return None
 
+    async def translate_text(
+        self,
+        text: str,
+        target_language: str,
+        *,
+        model: str | None = None,
+    ) -> str | None:
+        """Translate a transcript cleanly into `target_language` without commentary."""
+        if not self.is_configured or not text.strip() or not target_language.strip():
+            return None
+
+        url = f"{self.base_url}/chat/completions"
+        payload = {
+            "model": model or self.default_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are a precise translator. Translate the user's speech transcript "
+                        f"naturally and accurately into {target_language}. Preserve tone, slang, "
+                        f"and meaning. Output ONLY the translated text without quotes, prefixes, "
+                        f"or explanations."
+                    ),
+                },
+                {"role": "user", "content": text},
+            ],
+            "temperature": 0.2,
+            "stream": False,
+        }
+        timeout = aiohttp.ClientTimeout(total=45.0, connect=15.0)
+        for tier in ("flex", "standard"):
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "munito-service-tier": tier,
+            }
+            try:
+                async with self._client_session(timeout) as session:
+                    async with session.post(
+                        url, json=payload, headers=headers, timeout=timeout
+                    ) as resp:
+                        if resp.status in (500, 502, 503, 504) and tier == "flex":
+                            continue
+                        if resp.status >= 400:
+                            err_txt = (await resp.text())[:200]
+                            logger.warning("Munito translate HTTP %d: %s", resp.status, err_txt)
+                            return None
+                        data = await resp.json(content_type=None)
+                        choices = data.get("choices") or []
+                        if not choices:
+                            return None
+                        translated = str(
+                            (choices[0].get("message") or {}).get("content") or ""
+                        ).strip()
+                        return translated or None
+            except Exception as exc:
+                logger.warning("Munito translation (%s) failed: %s", tier, exc)
+                if tier == "flex":
+                    continue
+        return None
+
     async def generate_reply(
         self,
         prompt: str,
