@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import io
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,40 @@ def select_optimal_photo(photos: list[PhotoSize]) -> PhotoSize:
     return photos[-2]
 
 
+def _resolve_local_bot_api_url() -> str | None:
+    """Resolve LOCAL_BOT_API_URL from bot config (__main__ or bot module) or environment."""
+    for mod_name in ("bot", "__main__"):
+        mod = sys.modules.get(mod_name)
+        cfg = getattr(mod, "config", None) if mod else None
+        url = getattr(cfg, "local_bot_api_url", None) if cfg else None
+        if isinstance(url, str) and url.strip():
+            return url.strip()
+    env_url = os.getenv("LOCAL_BOT_API_URL", "").strip()
+    return env_url or None
+
+
+def _extract_relative_bot_api_path(file_path: str, token: str) -> str:
+    """Strip local Bot API directory prefix (e.g. /var/lib/telegram-bot-api/<token>/) to get relative path."""
+    token_marker = f"{token}/"
+    if token and token_marker in file_path:
+        return file_path.split(token_marker, 1)[1].lstrip("/")
+    rel_path = file_path.lstrip("/")
+    for marker in (
+        "photos/",
+        "documents/",
+        "video/",
+        "videos/",
+        "animations/",
+        "voice/",
+        "video_notes/",
+        "music/",
+        "audio/",
+    ):
+        if marker in rel_path:
+            return rel_path[rel_path.index(marker) :]
+    return rel_path
+
+
 async def download_telegram_file_id(active_bot: Bot, file_id: str) -> bytes | None:
     """Download any Telegram file bytes safely by file_id, supporting direct local filesystem access and HTTP fallback."""
     try:
@@ -62,23 +97,9 @@ async def download_telegram_file_id(active_bot: Bot, file_id: str) -> bytes | No
             logger.debug("Standard bot.download failed: %s", dl_err)
 
         # 3. If running with local_bot_api, extract relative path from absolute path
-        bot_mod = sys.modules.get("bot")
-        cfg = getattr(bot_mod, "config", None)
-        local_url = getattr(cfg, "local_bot_api_url", None) if cfg else None
+        local_url = _resolve_local_bot_api_url()
         if local_url:
-            rel_path = file_info.file_path.lstrip("/")
-            for marker in (
-                "photos/",
-                "documents/",
-                "video/",
-                "videos/",
-                "animations/",
-                "voice/",
-                "video_notes/",
-            ):
-                if marker in rel_path:
-                    rel_path = rel_path[rel_path.index(marker) :]
-                    break
+            rel_path = _extract_relative_bot_api_path(file_info.file_path, active_bot.token)
             download_url = f"{local_url.rstrip('/')}/file/bot{active_bot.token}/{rel_path}"
             async with aiohttp.ClientSession() as session:
                 async with session.get(download_url) as resp:
@@ -129,23 +150,9 @@ async def download_telegram_file_to_path(
         logger.debug("Standard bot.download to path failed: %s", dl_err)
 
     # 3. Local Bot API HTTP fallback using relative path
-    bot_mod = sys.modules.get("bot")
-    cfg = getattr(bot_mod, "config", None)
-    local_url = getattr(cfg, "local_bot_api_url", None) if cfg else None
+    local_url = _resolve_local_bot_api_url()
     if local_url:
-        rel_path = file_info.file_path.lstrip("/")
-        for marker in (
-            "photos/",
-            "documents/",
-            "video/",
-            "videos/",
-            "animations/",
-            "voice/",
-            "video_notes/",
-        ):
-            if marker in rel_path:
-                rel_path = rel_path[rel_path.index(marker) :]
-                break
+        rel_path = _extract_relative_bot_api_path(file_info.file_path, active_bot.token)
         download_url = f"{local_url.rstrip('/')}/file/bot{active_bot.token}/{rel_path}"
         async with aiohttp.ClientSession() as session:
             async with session.get(download_url) as resp:

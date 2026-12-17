@@ -886,6 +886,15 @@ async def shazam_command_handler(message: Message, command: CommandObject) -> No
         await _send_shazam_audio_track(message, raw_args, caption_html)
 
 
+def _has_transcribable_media(msg: Message | None) -> bool:
+    if not msg:
+        return False
+    return any(
+        isinstance(getattr(getattr(msg, attr, None), "file_id", None), str)
+        for attr in ("voice", "audio", "video_note", "video")
+    )
+
+
 @ai_router.message(Command("stt", "transcribe", "текст", "розшифруй"))
 async def stt_command_handler(message: Message) -> None:
     """Transcribe speech from a replied/attached voice, video note, video, or audio file via Munito STT."""
@@ -893,23 +902,34 @@ async def stt_command_handler(message: Message) -> None:
         await safe_reply(message, "⚠️ Munito AI is not configured (missing MUNITO_API_KEY).")
         return
 
+    has_media = _has_transcribable_media(message.reply_to_message) or _has_transcribable_media(
+        message
+    )
+    if not has_media:
+        await safe_reply(
+            message,
+            "🎙 Відповіси командою <code>/stt</code> (або <code>/текст</code>) на голосове, кружечок, відео чи аудіо.",
+            parse_mode="HTML",
+        )
+        return
+
     active_bot = message.bot
     chat_id = message.chat.id
     audio_bytes: bytes | None = None
     audio_fname: str | None = None
     if active_bot:
-        if message.reply_to_message:
+        if _has_transcribable_media(message.reply_to_message):
+            assert message.reply_to_message is not None
             _, _, audio_bytes, audio_fname = await extract_message_media(
                 active_bot, message.reply_to_message
             )
-        if audio_bytes is None:
+        if audio_bytes is None and _has_transcribable_media(message):
             _, _, audio_bytes, audio_fname = await extract_message_media(active_bot, message)
 
     if not audio_bytes:
         await safe_reply(
             message,
-            "🎙 Відповіси командою <code>/stt</code> (або <code>/текст</code>) на голосове, кружечок, відео чи аудіо.",
-            parse_mode="HTML",
+            "❌ Не вдалося завантажити аудіофайл із Telegram (перевір розмір або права доступу локального Bot API).",
         )
         return
 

@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    group_add:
+      - "101"
     env_file:
       - .env
     ports:
@@ -107,6 +109,8 @@ services:
         echo "TELEGRAM_API_ID or TELEGRAM_API_HASH is not set. Local Telegram Bot API server is idle. Set them in .env to enable 2GB mode.";
         sleep infinity;
       else
+        umask 0022
+        chmod -R g+rX,o+rX /var/lib/telegram-bot-api 2>/dev/null || true
         exec /docker-entrypoint.sh;
       fi'
     logging:
