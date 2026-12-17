@@ -153,7 +153,7 @@ async def test_inline_cached_url_delivery():
 
 @pytest.mark.asyncio
 async def test_reddit_download_accepts_extra_opts_and_returns_valid_gallery(tmp_path: Path):
-    from downloader.platforms.generic import RedditService
+    from downloader.platforms.reddit import RedditService
 
     core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
     svc = RedditService(core)
@@ -242,7 +242,7 @@ async def test_reddit_download_accepts_extra_opts_and_returns_valid_gallery(tmp_
             new=AsyncMock(return_value="https://www.reddit.com/r/ukraine/comments/abc/test"),
         ),
         patch.object(core, "download", new=AsyncMock(side_effect=RuntimeError("no video"))),
-        patch("downloader.platforms.generic.aiohttp.ClientSession", _FakeSession),
+        patch("downloader.platforms.reddit.aiohttp.ClientSession", _FakeSession),
     ):
         media = await svc.download("https://www.reddit.com/r/reddit_ukr/s/4TGTpYR7ps")
         assert media.is_gallery is True
@@ -257,7 +257,7 @@ async def test_reddit_download_accepts_extra_opts_and_returns_valid_gallery(tmp_
 
 @pytest.mark.asyncio
 async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
-    from downloader.platforms.generic import TwitterService
+    from downloader.platforms.social import TwitterService
 
     core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
     svc = TwitterService(core)
@@ -329,7 +329,7 @@ async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
                 )
             ),
         ),
-        patch("downloader.platforms.generic.aiohttp.ClientSession", _FakeSession),
+        patch("downloader.platforms.social.aiohttp.ClientSession", _FakeSession),
     ):
         media = await svc.download(
             "https://x.com/HansAFNCRranger/status/2130375337036955875/video/1?a=5-PIDtZd4wZ0hGB-pUQ&s=35"
@@ -344,7 +344,7 @@ async def test_twitter_url_normalization_and_fxtwitter_fallback(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_vimeo_retries_via_player_embed_on_login_error(tmp_path: Path):
-    from downloader.platforms.generic import VimeoService
+    from downloader.platforms.video_hosts import VimeoService
 
     core = MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
     svc = VimeoService(core)

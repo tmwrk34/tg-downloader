@@ -272,7 +272,7 @@ async def execute_tool_calls(
                         break
                     attached_images.append({"bytes": img_bytes, "filename": fname, "caption": ""})
 
-        elif func_name in ("sculta_spec", "forma_spec"):
+        elif func_name == "sculta_spec":
             tool_output = await service.sandbox_client.get_sculta_spec()
 
         elif func_name == "generate_3d_model":

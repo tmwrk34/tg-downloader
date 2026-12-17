@@ -2,20 +2,19 @@ from collections.abc import Iterable
 
 from downloader.core import MediaDownloaderCore
 from downloader.platforms.base import BasePlatformService
-from downloader.platforms.generic import (
-    AudioPlatformService,
+from downloader.platforms.generic import GenericVideoPlatformService
+from downloader.platforms.instagram import InstagramService
+from downloader.platforms.music import AudioPlatformService
+from downloader.platforms.pinterest import PinterestService
+from downloader.platforms.reddit import RedditService
+from downloader.platforms.social import (
     BlueskyService,
     FacebookService,
-    GenericVideoPlatformService,
-    ImgurService,
-    RedditService,
     ThreadsService,
     TwitterService,
-    VimeoService,
 )
-from downloader.platforms.instagram import InstagramService
-from downloader.platforms.pinterest import PinterestService
 from downloader.platforms.tiktok import TikTokService
+from downloader.platforms.video_hosts import ImgurService, VimeoService
 from downloader.platforms.youtube import YouTubeService
 from filters.patterns import Platform
 
