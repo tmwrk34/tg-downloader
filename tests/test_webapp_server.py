@@ -60,7 +60,50 @@ async def test_games_and_poker_handlers():
         mock_reply.reset_mock()
         await poker_table_handler(msg, fake_bot)
         mock_reply.assert_called_once()
-        assert "Покерний стіл Таверни" in mock_reply.call_args[0][0]
+        assert "Покерный стол Таверны" in mock_reply.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_whitelist_allows_poker_deeplink_only():
+    from middlewares.whitelist import WhitelistMiddleware
+
+    mw = WhitelistMiddleware(allowed_chat_ids={-100777})
+    handler = AsyncMock(return_value="ok")
+    user = User(id=55555, is_bot=False, first_name="GroupMember")
+    private_chat = Chat(id=55555, type="private")
+
+    # Normal private DM from non-whitelisted user is blocked
+    blocked_msg = Message(
+        message_id=1,
+        date=datetime.datetime.now(datetime.UTC),
+        chat=private_chat,
+        from_user=user,
+        text="hello",
+    )
+    assert await mw(handler, blocked_msg, {}) is None
+    handler.assert_not_called()
+
+    # Deep-link to unauthorized group is also blocked
+    bad_link = Message(
+        message_id=2,
+        date=datetime.datetime.now(datetime.UTC),
+        chat=private_chat,
+        from_user=user,
+        text="/start poker_-100999",
+    )
+    assert await mw(handler, bad_link, {}) is None
+    handler.assert_not_called()
+
+    # Deep-link to whitelisted group is allowed
+    good_link = Message(
+        message_id=3,
+        date=datetime.datetime.now(datetime.UTC),
+        chat=private_chat,
+        from_user=user,
+        text="/start poker_-100777",
+    )
+    assert await mw(handler, good_link, {}) == "ok"
+    handler.assert_called_once()
 
 
 @pytest.mark.asyncio

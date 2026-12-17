@@ -71,12 +71,12 @@ class GamesWebServer:
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?v=3&{request.query_string}" if request.query_string else "?v=3"
+        qs = f"?v=4&{request.query_string}" if request.query_string else "?v=4"
         return web.HTTPFound(location=f"/poker/index.html{qs}")
 
     async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
-        if request.query.get("v") != "3":
-            qs = f"?v=3&{request.query_string}" if request.query_string else "?v=3"
+        if request.query.get("v") != "4":
+            qs = f"?v=4&{request.query_string}" if request.query_string else "?v=4"
             return web.HTTPFound(location=f"/poker/index.html{qs}")
         return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 
@@ -101,7 +101,7 @@ class GamesWebServer:
         for idx, cid in enumerate(group_ids, 1):
             table = games_manager.poker_tables.get(cid)
             seated = sum(1 for s in table.seats if s is not None) if table else 0
-            label = f"Стіл #{idx}" if cid < 0 else "Приватний стіл"
+            label = f"Стол #{idx}" if cid < 0 else "Приватный стол"
             tables.append({"chat_id": cid, "label": label, "seated": seated})
 
         return web.json_response(
@@ -117,17 +117,21 @@ class GamesWebServer:
         state = table.to_view_dict(viewer_user_id=viewer_user_id)
         state["small_blind"] = table.config.small_blind
         state["big_blind"] = table.config.big_blind
-        hand_rank = ""
+        hand_rank_ru = ""
+        hand_rank_en = ""
         if viewer_user_id is not None:
             player = table.get_player(viewer_user_id)
             if player and player.hole_cards and table.community_cards:
                 try:
-                    hand_rank = evaluate_hand(
-                        player.hole_cards + table.community_cards
-                    ).description_uk
+                    ev = evaluate_hand(player.hole_cards + table.community_cards)
+                    hand_rank_ru = ev.rank.label_ru
+                    hand_rank_en = ev.rank.label_en
                 except Exception:
-                    hand_rank = ""
-        state["viewer_hand_rank"] = hand_rank
+                    hand_rank_ru = ""
+                    hand_rank_en = ""
+        state["viewer_hand_rank"] = hand_rank_ru
+        state["viewer_hand_rank_ru"] = hand_rank_ru
+        state["viewer_hand_rank_en"] = hand_rank_en
         return state
 
     async def _handle_poker_ws(self, request: web.Request) -> web.WebSocketResponse:
@@ -142,19 +146,19 @@ class GamesWebServer:
         try:
             chat_id = int(chat_id_raw or 0)
         except ValueError:
-            await ws.send_json({"type": "error", "message": "Невірний chat_id!"})
+            await ws.send_json({"type": "error", "message": "Неверный chat_id"})
             await ws.close()
             return ws
 
         if self.allowed_chat_ids is not None and chat_id not in self.allowed_chat_ids:
             logger.warning("Unauthorized poker WS chat_id=%s rejected", chat_id)
-            await ws.send_json({"type": "error", "message": "Доступ до цього чату заборонено!"})
+            await ws.send_json({"type": "error", "message": "Доступ к этому чату запрещён"})
             await ws.close()
             return ws
 
         validated_user = validate_telegram_init_data(init_data_raw, self.bot_token)
         if not validated_user:
-            await ws.send_json({"type": "error", "message": "Помилка авторизації Telegram WebApp!"})
+            await ws.send_json({"type": "error", "message": "Ошибка авторизации Telegram WebApp"})
             await ws.close()
             return ws
 

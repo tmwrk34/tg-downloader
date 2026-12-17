@@ -25,6 +25,7 @@ class AppConfig:
     mem0_qdrant_path: str = "./data/qdrant"
     webapp_port: int = 8080
     webapp_public_url: str | None = None
+    webapp_short_name: str | None = None
     log_chat_ids: set[int] | None = None
     alert_chat_id: int | None = None
     chat_log_max_mb: int = 100
@@ -140,6 +141,10 @@ def load_config() -> AppConfig:
     webapp_public_url = (
         webapp_public_url.strip() if webapp_public_url and webapp_public_url.strip() else None
     )
+    webapp_short_name = os.getenv("WEBAPP_SHORT_NAME")
+    webapp_short_name = (
+        webapp_short_name.strip() if webapp_short_name and webapp_short_name.strip() else None
+    )
 
     raw_log_chat_ids = os.getenv("LOG_CHAT_IDS")
     log_chat_ids: set[int] | None = None
@@ -174,6 +179,7 @@ def load_config() -> AppConfig:
         mem0_qdrant_path=mem0_qdrant_path,
         webapp_port=webapp_port,
         webapp_public_url=webapp_public_url,
+        webapp_short_name=webapp_short_name,
         log_chat_ids=log_chat_ids,
         alert_chat_id=alert_chat_id,
         chat_log_max_mb=chat_log_max_mb,

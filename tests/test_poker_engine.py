@@ -18,7 +18,7 @@ async def test_poker_table_sit_and_start_hand():
     # Cannot start with 1 player
     ok, msg = table.start_hand()
     assert ok is False
-    assert "мінімум 2" in msg
+    assert "минимум 2" in msg
 
     # Player 2 sits
     ok, msg = table.sit_down(user_id=2, display_name="Bob", preferred_seat=1)

@@ -1,8 +1,114 @@
-// Telegram WebApp Texas Hold'em Client (v2)
+// Telegram WebApp Texas Hold'em Client (v4 • RU/EN)
 const tg = window.Telegram?.WebApp;
 if (tg) {
     tg.ready();
     tg.expand();
+}
+
+const I18N = {
+    ru: {
+        brand: "Холдем",
+        pot: "Банк",
+        connecting: "Соединение…",
+        online: "Онлайн",
+        reconnecting: "Переподкл…",
+        noAccess: "Нет доступа",
+        tgOnly: "Только Telegram",
+        noTable: "Нет стола",
+        error: "Ошибка",
+        openViaTg: "Открой стол через /poker в Telegram",
+        noChat: "Не удалось определить чат",
+        waitingPlayers: "Ожидание игроков…",
+        tapReady: "Нажми «Готово», чтобы начать раздачу",
+        sit: "Сесть",
+        readyBadge: "✓ Готов",
+        stack: (n) => `Твой стек: ${n} 🪙`,
+        btnReady: (r, t) => `✓ Готово (${r}/${t})`,
+        btnReadyActive: (r, t) => `Готов ✓ (${r}/${t})`,
+        btnRebuy: "+ Ребай",
+        btnStand: "Встать",
+        btnFold: "Пас",
+        btnCheck: "Чек",
+        btnCall: (n) => (n ? `Колл ${n}` : "Колл"),
+        btnRaise: "Рейз",
+        btnRaiseConfirm: "Подтвердить рейз",
+    },
+    en: {
+        brand: "Hold'em",
+        pot: "Pot",
+        connecting: "Connecting…",
+        online: "Online",
+        reconnecting: "Reconnecting…",
+        noAccess: "No access",
+        tgOnly: "Telegram only",
+        noTable: "No table",
+        error: "Error",
+        openViaTg: "Open the table via /poker in Telegram",
+        noChat: "Could not resolve chat",
+        waitingPlayers: "Waiting for players…",
+        tapReady: "Tap «Ready» to start the hand",
+        sit: "Sit",
+        readyBadge: "✓ Ready",
+        stack: (n) => `Your stack: ${n} 🪙`,
+        btnReady: (r, t) => `✓ Ready (${r}/${t})`,
+        btnReadyActive: (r, t) => `Ready ✓ (${r}/${t})`,
+        btnRebuy: "+ Rebuy",
+        btnStand: "Stand",
+        btnFold: "Fold",
+        btnCheck: "Check",
+        btnCall: (n) => (n ? `Call ${n}` : "Call"),
+        btnRaise: "Raise",
+        btnRaiseConfirm: "Confirm raise",
+    },
+};
+
+let currentLang = (() => {
+    try {
+        const saved = localStorage.getItem("poker_lang");
+        if (saved === "ru" || saved === "en") return saved;
+    } catch (_) {}
+    return "ru";
+})();
+
+let lastStatusKey = "connecting";
+let lastStatusCls = "";
+
+function t(key, ...args) {
+    const dict = I18N[currentLang] || I18N.ru;
+    const val = dict[key];
+    return typeof val === "function" ? val(...args) : val ?? key;
+}
+
+function applyStaticTranslations() {
+    document.documentElement.lang = currentLang;
+    const toggleBtn = document.getElementById("lang-toggle");
+    if (toggleBtn) toggleBtn.textContent = currentLang.toUpperCase();
+
+    const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    setText("brand-title", t("brand"));
+    setText("pot-label", t("pot"));
+    setText("btn-fold", t("btnFold"));
+    setText("btn-check", t("btnCheck"));
+    setText("btn-raise", t("btnRaise"));
+    setText("btn-raise-confirm", t("btnRaiseConfirm"));
+    setText("btn-rebuy", t("btnRebuy"));
+    setText("btn-stand", t("btnStand"));
+
+    setStatusBadge(lastStatusKey, lastStatusCls);
+}
+
+function toggleLanguage() {
+    currentLang = currentLang === "ru" ? "en" : "ru";
+    try {
+        localStorage.setItem("poker_lang", currentLang);
+    } catch (_) {}
+    applyStaticTranslations();
+    if (currentTable) {
+        renderTableState(currentTable);
+    }
 }
 
 let ws = null;
@@ -36,11 +142,15 @@ function resolveInitialChatId() {
     return null;
 }
 
-function setStatusBadge(text, cls) {
+function setStatusBadge(keyOrText, cls) {
+    lastStatusKey = keyOrText;
+    lastStatusCls = cls || "";
     const pill = document.getElementById("connection-status");
     const label = pill.querySelector(".conn-label");
+    const dict = I18N[currentLang] || I18N.ru;
+    const text = dict[keyOrText] || keyOrText;
     if (label) label.textContent = text;
-    pill.className = `conn-pill ${cls}`.trim();
+    pill.className = `conn-pill ${lastStatusCls}`.trim();
 }
 
 function parseCardParts(cardStr) {
@@ -69,15 +179,15 @@ function buildPlayingCardEl(cardStr) {
 }
 
 async function bootstrap() {
+    applyStaticTranslations();
     const initData = resolveInitData();
     if (tg?.initDataUnsafe?.user) {
         myUserId = tg.initDataUnsafe.user.id;
     }
 
     if (!initData) {
-        setStatusBadge("Лише Telegram", "error");
-        document.getElementById("action-summary").textContent =
-            "Відкрий стіл через /poker у Telegram";
+        setStatusBadge("tgOnly", "error");
+        document.getElementById("action-summary").textContent = t("openViaTg");
         return;
     }
 
@@ -117,8 +227,8 @@ async function bootstrap() {
     }
 
     if (!chatId) {
-        setStatusBadge("Немає столу", "error");
-        document.getElementById("action-summary").textContent = "Не вдалося визначити чат";
+        setStatusBadge("noTable", "error");
+        document.getElementById("action-summary").textContent = t("noChat");
         return;
     }
 
@@ -143,11 +253,11 @@ function initWebSocket(initData) {
     const host = window.location.host;
     const wsUrl = `${protocol}//${host}/ws/poker?chat_id=${encodeURIComponent(chatId)}&init_data=${encodeURIComponent(initData)}`;
 
-    setStatusBadge("З'єднання…", "");
+    setStatusBadge("connecting", "");
     ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-        setStatusBadge("Онлайн", "connected");
+        setStatusBadge("online", "connected");
     };
 
     ws.onmessage = (event) => {
@@ -161,10 +271,13 @@ function initWebSocket(initData) {
                 showNotice(msg.message, false);
                 if (
                     msg.message &&
-                    (msg.message.includes("авторизації") || msg.message.includes("заборонено"))
+                    (msg.message.includes("авторизации") ||
+                        msg.message.includes("запрещ") ||
+                        msg.message.includes("авторизації") ||
+                        msg.message.includes("заборонено"))
                 ) {
                     authFailed = true;
-                    setStatusBadge("Немає доступу", "error");
+                    setStatusBadge("noAccess", "error");
                 }
             }
         } catch (e) {
@@ -174,13 +287,13 @@ function initWebSocket(initData) {
 
     ws.onclose = () => {
         if (authFailed) return;
-        setStatusBadge("Перепідкл…", "error");
+        setStatusBadge("reconnecting", "error");
         clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(() => initWebSocket(initData), 3000);
     };
 
     ws.onerror = () => {
-        setStatusBadge("Помилка", "error");
+        setStatusBadge("error", "error");
     };
 }
 
@@ -208,8 +321,7 @@ function renderTableState(data) {
             `${data.small_blind} / ${data.big_blind}`;
     }
     document.getElementById("pot-amount").textContent = data.pot ?? 0;
-    document.getElementById("action-summary").textContent =
-        data.last_action || "Натисни «Готово», щоб почати роздачу";
+    document.getElementById("action-summary").textContent = data.last_action || t("tapReady");
 
     // 2. Community Cards
     const ccContainer = document.getElementById("community-cards");
@@ -248,7 +360,7 @@ function renderTableState(data) {
             seatElem.innerHTML = `
                 <div class="seat-empty-pill">
                     <span class="seat-empty-plus">+</span>
-                    <span>Сісти</span>
+                    <span>${escapeHtml(t("sit"))}</span>
                 </div>
             `;
             return;
@@ -276,7 +388,7 @@ function renderTableState(data) {
         const dealerBadge = isDealer ? '<span class="dealer-chip">D</span>' : "";
         const readyBadge =
             isLobbyStage && seat.is_ready
-                ? '<div class="seat-ready-badge">✓ Готовий</div>'
+                ? `<div class="seat-ready-badge">${escapeHtml(t("readyBadge"))}</div>`
                 : "";
         const betPill =
             seat.current_bet > 0
@@ -332,8 +444,12 @@ function renderTableState(data) {
     }
 
     const rankBadge = document.getElementById("hand-rank-badge");
-    if (data.viewer_hand_rank) {
-        rankBadge.textContent = data.viewer_hand_rank;
+    const handRankText =
+        currentLang === "en"
+            ? data.viewer_hand_rank_en || data.viewer_hand_rank
+            : data.viewer_hand_rank_ru || data.viewer_hand_rank;
+    if (handRankText) {
+        rankBadge.textContent = handRankText;
         rankBadge.classList.remove("hidden");
     } else {
         rankBadge.classList.add("hidden");
@@ -341,7 +457,7 @@ function renderTableState(data) {
 
     const stackLabel = document.getElementById("my-stack-label");
     if (iAmSeated) {
-        stackLabel.textContent = `Твій стек: ${myChips} 🪙`;
+        stackLabel.textContent = t("stack", myChips);
         stackLabel.classList.remove("hidden");
     } else {
         stackLabel.classList.add("hidden");
@@ -359,7 +475,7 @@ function renderTableState(data) {
         document.getElementById("btn-check").classList.toggle("hidden", !va.can_check);
         document.getElementById("btn-call").classList.toggle("hidden", !va.can_call);
         if (va.can_call) {
-            document.getElementById("btn-call").textContent = `Колл ${va.call_amount}`;
+            document.getElementById("btn-call").textContent = t("btnCall", va.call_amount);
         }
         document.getElementById("btn-raise").classList.toggle("hidden", !va.can_raise);
 
@@ -386,8 +502,8 @@ function renderTableState(data) {
             if (showReady) {
                 const target = Math.max(2, eligibleCount);
                 readyBtn.textContent = myReady
-                    ? `Готовий ✓ (${readyCount}/${target})`
-                    : `✓ Готово (${readyCount}/${target})`;
+                    ? t("btnReadyActive", readyCount, target)
+                    : t("btnReady", readyCount, target);
                 readyBtn.classList.toggle("is-ready", myReady);
             }
         }

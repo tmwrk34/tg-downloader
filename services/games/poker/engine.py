@@ -52,7 +52,7 @@ class PokerTable:
         self.highest_bet: int = 0
         self.min_raise_step: int = self.config.big_blind
         self.pot: int = 0
-        self.last_action_desc: str = "Очікування початку роздачі."
+        self.last_action_desc: str = "Ожидание начала раздачи."
         self.winners: list[HandWinner] = []
 
     # -------------------------------------------------------------------------
@@ -87,17 +87,17 @@ class PokerTable:
     ) -> tuple[bool, str]:
         existing = self.get_player(user_id)
         if existing:
-            return False, "Ви вже сидите за цим столом!"
+            return False, "Вы уже сидите за этим столом!"
 
         # Find seat
         if preferred_seat is not None and 0 <= preferred_seat < self.config.max_seats:
             if self.seats[preferred_seat] is not None:
-                return False, f"Місце {preferred_seat + 1} вже зайняте!"
+                return False, f"Место {preferred_seat + 1} уже занято!"
             target_seat = preferred_seat
         else:
             empty_seats = [i for i, s in enumerate(self.seats) if s is None]
             if not empty_seats:
-                return False, "За столом немає вільних місць!"
+                return False, "За столом нет свободных мест!"
             target_seat = empty_seats[0]
 
         new_player = Player(
@@ -111,13 +111,13 @@ class PokerTable:
             else PlayerStatus.SITTING_OUT,
         )
         self.seats[target_seat] = new_player
-        self.last_action_desc = f"{display_name} сів за стіл (місце {target_seat + 1})."
-        return True, f"Ви успішно сіли за місце {target_seat + 1}!"
+        self.last_action_desc = f"{display_name} сел за стол (место {target_seat + 1})."
+        return True, f"Вы заняли место {target_seat + 1}!"
 
     def stand_up(self, user_id: int) -> tuple[bool, str]:
         p = self.get_player(user_id)
         if not p:
-            return False, "Вас немає за цим столом."
+            return False, "Вас нет за этим столом."
 
         seat_idx = p.seat_index
         # If hand is in progress and player was active, fold them first
@@ -128,7 +128,7 @@ class PokerTable:
             self._handle_fold(p)
 
         self.seats[seat_idx] = None
-        self.last_action_desc = f"{p.display_name} покинув стіл."
+        self.last_action_desc = f"{p.display_name} покинул стол."
 
         # If table drops below 2 players during hand, check if hand resolves
         if self.stage not in (GameStage.WAITING, GameStage.HAND_ENDED):
@@ -136,35 +136,35 @@ class PokerTable:
             if len(active) <= 1:
                 self._resolve_single_remaining_winner()
 
-        return True, "Ви встали з-за столу."
+        return True, "Вы встали из-за стола."
 
     def rebuy(self, user_id: int) -> tuple[bool, str]:
         p = self.get_player(user_id)
         if not p:
-            return False, "Вас немає за столом."
+            return False, "Вас нет за столом."
         if p.chips > 0:
-            return False, f"У вас ще є {p.chips} фішок!"
+            return False, f"У вас ещё есть {p.chips} фишек!"
         if p.status == PlayerStatus.ACTIVE:
-            return False, "Не можна брати ребай під час активної роздачі!"
+            return False, "Нельзя брать ребай во время активной раздачи!"
 
         p.chips = self.config.starting_chips
         p.status = PlayerStatus.ACTIVE
         self.last_action_desc = (
-            f"{p.display_name} взяв ребай (+{self.config.starting_chips} фішок)."
+            f"{p.display_name} взял ребай (+{self.config.starting_chips} фишек)."
         )
-        return True, f"Ви отримали {self.config.starting_chips} фішок!"
+        return True, f"Вы получили {self.config.starting_chips} фишек!"
 
     def toggle_ready(self, user_id: int) -> tuple[bool, str, bool]:
         """Toggle a player's ready state; auto-starts the hand when all eligible players are ready."""
         if self.stage not in (GameStage.WAITING, GameStage.HAND_ENDED):
-            return False, "Роздача вже триває!", False
+            return False, "Раздача уже идёт!", False
 
         player = self.get_player(user_id)
         if not player:
-            return False, "Спочатку сядьте за стіл!", False
+            return False, "Сначала сядьте за стол!", False
 
         if player.chips < self.config.big_blind:
-            return False, "Недостатньо фішок! Візьміть ребай.", False
+            return False, "Недостаточно фишек! Возьмите ребай.", False
 
         player.is_ready = not player.is_ready
         eligible = [p for p in self.seats if p is not None and p.chips >= self.config.big_blind]
@@ -173,31 +173,31 @@ class PokerTable:
         if len(eligible) >= self.config.min_players_to_start and ready_count == len(eligible):
             ok, msg = self.start_hand()
             if ok:
-                return True, "Усі готові! Роздачу розпочато!", True
+                return True, "Все готовы! Раздача началась!", True
             return False, msg, False
 
         target = max(self.config.min_players_to_start, len(eligible))
         if player.is_ready:
-            self.last_action_desc = f"{player.display_name} готовий ({ready_count}/{target})."
+            self.last_action_desc = f"{player.display_name} готов ({ready_count}/{target})."
             if len(eligible) < self.config.min_players_to_start:
-                return True, "Ви готові! Чекаємо ще гравців…", False
-            return True, f"Ви готові ({ready_count}/{target})!", False
+                return True, "Вы готовы! Ждём ещё игроков…", False
+            return True, f"Вы готовы ({ready_count}/{target})!", False
 
         self.last_action_desc = (
-            f"{player.display_name} скасував готовність ({ready_count}/{target})."
+            f"{player.display_name} отменил готовность ({ready_count}/{target})."
         )
-        return True, "Готовність скасовано.", False
+        return True, "Готовность отменена.", False
 
     # -------------------------------------------------------------------------
     # Game Loop & Hand Start
     # -------------------------------------------------------------------------
     def start_hand(self) -> tuple[bool, str]:
         if self.stage not in (GameStage.WAITING, GameStage.HAND_ENDED):
-            return False, "Роздача вже триває!"
+            return False, "Раздача уже идёт!"
 
         eligible = [p for p in self.seats if p is not None and p.chips >= self.config.big_blind]
         if len(eligible) < self.config.min_players_to_start:
-            return False, f"Потрібно мінімум {self.config.min_players_to_start} гравців зі стеком!"
+            return False, f"Нужно минимум {self.config.min_players_to_start} игрока со стеком!"
 
         # Reset state
         self._cancel_turn_timer()

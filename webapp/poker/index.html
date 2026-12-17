@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Таверна • Техаський Холдем</title>
+    <title>Tavern • Texas Hold'em</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
     <div id="app">
@@ -13,14 +13,15 @@
         <header class="topbar">
             <div class="topbar-left">
                 <span class="brand-suit">♠</span>
-                <span class="brand-title">Холдем</span>
+                <span id="brand-title" class="brand-title">Холдем</span>
                 <select id="table-select" class="table-select hidden" onchange="handleTableSwitch(this.value)"></select>
             </div>
             <div class="topbar-right">
+                <button id="lang-toggle" class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
                 <span id="blind-info" class="meta-pill">10 / 20</span>
                 <span id="connection-status" class="conn-pill">
                     <span class="conn-dot"></span>
-                    <span class="conn-label">З'єднання…</span>
+                    <span class="conn-label">Соединение…</span>
                 </span>
             </div>
         </header>
@@ -39,7 +40,7 @@
                     <div class="board-center">
                         <div class="pot-pill">
                             <span class="pot-coin">●</span>
-                            <span class="pot-label">Банк</span>
+                            <span id="pot-label" class="pot-label">Банк</span>
                             <strong id="pot-amount">0</strong>
                         </div>
                         <div id="community-cards" class="board-cards">
@@ -49,7 +50,7 @@
                             <div class="card-slot empty"></div>
                             <div class="card-slot empty"></div>
                         </div>
-                        <div id="action-summary" class="action-feed">Очікування гравців…</div>
+                        <div id="action-summary" class="action-feed">Ожидание игроков…</div>
                     </div>
 
                     <!-- 6 Oval Table Seats -->
@@ -88,7 +89,7 @@
                     <button class="chip-btn" onclick="setRaisePreset('pot')">Pot</button>
                     <button class="chip-btn chip-allin" onclick="setRaisePreset('allin')">All-in</button>
                 </div>
-                <button class="btn btn-raise-confirm" onclick="sendRaise()">Підтвердити рейз</button>
+                <button id="btn-raise-confirm" class="btn btn-raise-confirm" onclick="sendRaise()">Подтвердить рейз</button>
             </div>
 
             <!-- Active Turn Controls -->
@@ -103,11 +104,11 @@
             <div id="lobby-actions" class="lobby-bar">
                 <button id="btn-ready" class="btn btn-deal" onclick="sendToggleReady()">✓ Готово</button>
                 <button id="btn-rebuy" class="btn btn-rebuy hidden" onclick="sendRebuy()">+ Ребай</button>
-                <button id="btn-stand" class="btn btn-stand hidden" onclick="sendStand()">Встати</button>
+                <button id="btn-stand" class="btn btn-stand hidden" onclick="sendStand()">Встать</button>
             </div>
         </footer>
     </div>
 
-    <script src="app.js?v=3"></script>
+    <script src="app.js?v=4"></script>
 </body>
 </html>

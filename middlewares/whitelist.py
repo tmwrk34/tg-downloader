@@ -24,6 +24,21 @@ class WhitelistMiddleware(BaseMiddleware):
         self.allowed_chat_ids = allowed_chat_ids
         self.admin_user_ids = admin_user_ids or set()
 
+    def _is_allowed_poker_deeplink(self, text: str) -> bool:
+        """Return True if text is `/start poker_<allowed_chat_id>`."""
+        parts = text.strip().split(maxsplit=1)
+        if len(parts) != 2:
+            return False
+        cmd = parts[0].split("@", 1)[0].lower()
+        arg = parts[1].strip()
+        if cmd != "/start" or not arg.startswith("poker_"):
+            return False
+        try:
+            target_chat_id = int(arg[len("poker_") :])
+        except ValueError:
+            return False
+        return target_chat_id in self.allowed_chat_ids
+
     async def __call__(
         self,
         handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
@@ -61,6 +76,21 @@ class WhitelistMiddleware(BaseMiddleware):
                     username,
                 )
                 return None
+            return await handler(event, data)
+
+        # Allow `/start poker_<allowed_chat_id>` deep-links in private DMs
+        # so members of an allowed group can open the Poker Mini App even if
+        # their personal DM is not in the private whitelist.
+        if (
+            chat.id not in self.allowed_chat_ids
+            and isinstance(event, Message)
+            and chat.id > 0
+            and event.text
+            and self._is_allowed_poker_deeplink(event.text)
+        ):
+            data["is_admin"] = bool(user and user.id in self.admin_user_ids)
+            data["is_private"] = True
+            data["is_group"] = False
             return await handler(event, data)
 
         # Drop unauthorized interactions

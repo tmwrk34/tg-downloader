@@ -43,6 +43,38 @@ class HandRank(IntEnum):
         }
         return names[self]
 
+    @property
+    def label_ru(self) -> str:
+        names = {
+            HandRank.HIGH_CARD: "Старшая карта",
+            HandRank.ONE_PAIR: "Пара",
+            HandRank.TWO_PAIR: "Две пары",
+            HandRank.THREE_OF_A_KIND: "Сет (Тройка)",
+            HandRank.STRAIGHT: "Стрит",
+            HandRank.FLUSH: "Флеш",
+            HandRank.FULL_HOUSE: "Фулл-хаус",
+            HandRank.FOUR_OF_A_KIND: "Каре",
+            HandRank.STRAIGHT_FLUSH: "Стрит-флеш",
+            HandRank.ROYAL_FLUSH: "Роял-флеш",
+        }
+        return names[self]
+
+    @property
+    def label_en(self) -> str:
+        names = {
+            HandRank.HIGH_CARD: "High Card",
+            HandRank.ONE_PAIR: "One Pair",
+            HandRank.TWO_PAIR: "Two Pair",
+            HandRank.THREE_OF_A_KIND: "Three of a Kind",
+            HandRank.STRAIGHT: "Straight",
+            HandRank.FLUSH: "Flush",
+            HandRank.FULL_HOUSE: "Full House",
+            HandRank.FOUR_OF_A_KIND: "Four of a Kind",
+            HandRank.STRAIGHT_FLUSH: "Straight Flush",
+            HandRank.ROYAL_FLUSH: "Royal Flush",
+        }
+        return names[self]
+
 
 @dataclass(frozen=True)
 class HandEvaluation:

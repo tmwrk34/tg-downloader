@@ -35,6 +35,11 @@ def _get_webapp_public_url() -> str | None:
     return getattr(cfg, "webapp_public_url", None)
 
 
+def _get_webapp_short_name() -> str | None:
+    cfg = getattr(bot, "config", None)
+    return getattr(cfg, "webapp_short_name", None)
+
+
 def _build_poker_card_html(table_view: dict) -> str:
     pot = table_view["pot"]
     stage = table_view["stage"]
@@ -90,15 +95,13 @@ async def _resolve_bot_username(active_bot: Bot) -> str | None:
     return username if isinstance(username, str) and username.strip() else None
 
 
-def _build_poker_invite_html(*, is_private: bool = False) -> str:
-    if is_private:
+def _build_poker_invite_html(*, is_private: bool = False, has_direct_app: bool = False) -> str:
+    if is_private or has_direct_app:
         return (
-            "🃏 <b>Покерний стіл Таверни</b>\n"
-            "Натисни кнопку нижче, щоб відкрити кімнату та сісти за стіл:"
+            "🃏 <b>Покерный стол Таверны</b>\n"
+            "Нажми кнопку ниже, чтобы открыть комнату и сесть за стол:"
         )
-    return (
-        "🃏 <b>Покерний стіл Таверни</b>\nНатисни кнопку нижче, щоб перейти в бота й відкрити стіл:"
-    )
+    return "🃏 <b>Покерный стол Таверны</b>\nНажми кнопку ниже, чтобы открыть стол через бота:"
 
 
 def _build_poker_keyboard(
@@ -108,18 +111,24 @@ def _build_poker_keyboard(
     is_private: bool = False,
 ) -> InlineKeyboardMarkup:
     public_url = _get_webapp_public_url()
+    short_name = _get_webapp_short_name()
     rows: list[list[InlineKeyboardButton]] = []
 
-    # Telegram Bot API only allows inline `web_app` buttons in private chats (groups return BUTTON_TYPE_INVALID).
-    # In groups, link to private `/start poker_<chat_id>` which opens the Mini App button in 1 tap.
+    # 1. Private chats support inline `web_app` buttons directly.
+    # 2. Group chats support Direct Link Mini Apps (`t.me/<bot>/<short_name>?startapp=chat_<id>`)
+    #    which open the Mini App right over the group chat without going to DM.
+    # 3. Fallback without BotFather short_name: deep-link to DM `/start poker_<id>`.
     if public_url and (is_private or chat_id > 0):
-        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=3&chat_id={chat_id}"
+        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=4&chat_id={chat_id}"
         rows.append(
-            [InlineKeyboardButton(text="🃏 Відкрити стіл", web_app=WebAppInfo(url=webapp_url))]
+            [InlineKeyboardButton(text="🃏 Открыть стол", web_app=WebAppInfo(url=webapp_url))]
         )
+    elif bot_username and short_name:
+        direct_url = f"https://t.me/{bot_username}/{short_name}?startapp=chat_{chat_id}"
+        rows.append([InlineKeyboardButton(text="🃏 Открыть стол", url=direct_url)])
     elif bot_username:
         deep_link = f"https://t.me/{bot_username}?start=poker_{chat_id}"
-        rows.append([InlineKeyboardButton(text="🃏 Перейти в бота (Покер)", url=deep_link)])
+        rows.append([InlineKeyboardButton(text="🃏 Открыть покер в боте", url=deep_link)])
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -156,8 +165,9 @@ async def poker_table_handler(message: Message, bot: Bot) -> None:
 
     bot_username = await _resolve_bot_username(bot)
     is_private = message.chat.type == "private"
+    has_direct_app = bool(bot_username and _get_webapp_short_name())
 
-    invite_text = _build_poker_invite_html(is_private=is_private)
+    invite_text = _build_poker_invite_html(is_private=is_private, has_direct_app=has_direct_app)
     kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
     await safe_reply(message, invite_text, reply_markup=kb, parse_mode="HTML")
 
@@ -175,8 +185,9 @@ async def on_launch_poker_callback(callback: CallbackQuery, bot: Bot) -> None:
         and isinstance(callback.message, Message)
         and callback.message.chat.type == "private"
     )
+    has_direct_app = bool(bot_username and _get_webapp_short_name())
 
-    invite_text = _build_poker_invite_html(is_private=is_private)
+    invite_text = _build_poker_invite_html(is_private=is_private, has_direct_app=has_direct_app)
     kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
     if callback.message:
         await callback.message.edit_text(invite_text, reply_markup=kb, parse_mode="HTML")
