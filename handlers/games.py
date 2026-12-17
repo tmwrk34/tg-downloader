@@ -19,13 +19,13 @@ from aiogram.types import (
 )
 
 from services.games.manager import games_manager
+from services.games.server import WEBAPP_ASSET_VERSION
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
 
 logger = logging.getLogger(__name__)
 
 games_router = Router(name="games")
-WEBAPP_ASSET_VERSION = "14"
 
 
 def _get_webapp_public_url() -> str | None:

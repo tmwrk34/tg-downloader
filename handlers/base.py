@@ -111,9 +111,11 @@ async def cmd_start(
         allowed = getattr(cfg, "allowed_chat_ids", set()) if cfg else set()
         public_url = getattr(cfg, "webapp_public_url", None) if cfg else None
         if (not allowed or target_chat_id in allowed) and public_url:
+            from services.games.server import WEBAPP_ASSET_VERSION
+
             webapp_url = (
                 f"{public_url.rstrip('/')}/poker/index.html"
-                f"?v=14&mode={deeplink_mode}&chat_id={target_chat_id}"
+                f"?v={WEBAPP_ASSET_VERSION}&mode={deeplink_mode}&chat_id={target_chat_id}"
             )
             btn_label = {
                 "poker": "🃏 Открыть покер",
