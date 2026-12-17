@@ -18,11 +18,17 @@ from services.games.roulette import (
 
 @pytest.mark.asyncio
 async def test_economy_daily_payday_and_leaderboard(tmp_path: Path):
-    import time
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
 
     eco = CasinoEconomyService(db_path=str(tmp_path / "games.db"), starting_credits=1000)
     try:
-        day1 = time.time()
+        # Today at 12:00 Europe/Kyiv so `day1 + 3600` never crosses midnight and matches settle_game()
+        day1 = (
+            datetime.now(ZoneInfo("Europe/Kyiv"))
+            .replace(hour=12, minute=0, second=0, microsecond=0)
+            .timestamp()
+        )
         day2 = day1 + 86_400.0
 
         # New player starts with 1000
