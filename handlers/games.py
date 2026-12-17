@@ -103,7 +103,7 @@ def _build_poker_keyboard(
     # Telegram Bot API only allows inline `web_app` buttons in private chats (groups return BUTTON_TYPE_INVALID).
     # In groups, link to private `/start poker_<chat_id>` which opens the Mini App button in 1 tap!
     if public_url and (is_private or chat_id > 0):
-        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?chat_id={chat_id}"
+        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=2&chat_id={chat_id}"
         rows.append(
             [
                 InlineKeyboardButton(

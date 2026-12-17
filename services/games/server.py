@@ -52,12 +52,15 @@ class GamesWebServer:
             resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             resp.headers["Pragma"] = "no-cache"
             resp.headers["Expires"] = "0"
+            resp.headers.pop("ETag", None)
+            resp.headers.pop("Last-Modified", None)
         return resp
 
     def _setup_routes(self) -> None:
         self.app.router.add_get("/", self._handle_root_redirect)
         self.app.router.add_get("/poker", self._handle_root_redirect)
         self.app.router.add_get("/poker/", self._handle_root_redirect)
+        self.app.router.add_get("/poker/index.html", self._handle_poker_index)
         self.app.router.add_get("/api/health", self._handle_health)
         self.app.router.add_get("/api/tables", self._handle_list_tables)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
@@ -68,8 +71,14 @@ class GamesWebServer:
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?{request.query_string}" if request.query_string else ""
-        raise web.HTTPFound(location=f"/poker/index.html{qs}")
+        qs = f"?v=2&{request.query_string}" if request.query_string else "?v=2"
+        return web.HTTPFound(location=f"/poker/index.html{qs}")
+
+    async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
+        if request.query.get("v") != "2":
+            qs = f"?v=2&{request.query_string}" if request.query_string else "?v=2"
+            return web.HTTPFound(location=f"/poker/index.html{qs}")
+        return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 
     async def _handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "tavern-games-server"})
