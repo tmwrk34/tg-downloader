@@ -110,7 +110,11 @@ jobs:
           # Ensure persistent ./data files (SQLite DBs, WAL/SHM, Qdrant, cookies) are writable by appuser (1000:1000)
           docker compose run --rm --no-deps --user 0 --entrypoint sh bot -c "chown -R 1000:1000 /app/data && chmod -R u+rwX /app/data"
           # Ensure persistent sandbox_sessions volume is writable by sandboxuser (1001:1001)
-          docker compose run --rm --no-deps --user 0 --entrypoint sh python-sandbox -c "chown -R 1001:1001 /sessions && chmod -R u+rwX /sessions"
+          # (python-sandbox drops ALL capabilities, so run chown via the cached base image)
+          SANDBOX_VOL=$(docker volume ls --filter label=com.docker.compose.volume=sandbox_sessions -q | head -n 1 || true)
+          if [ -n "$SANDBOX_VOL" ]; then
+            docker run --rm -v "${SANDBOX_VOL}:/sessions" python:3.13-slim-bookworm sh -c "chown -R 1001:1001 /sessions && chmod -R u+rwX /sessions"
+          fi
           docker compose up -d --remove-orphans
 
       - name: Prune unused images
