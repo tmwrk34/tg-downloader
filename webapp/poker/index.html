@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Tavern Casino • Poker & Roulette</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
     <div id="app">
@@ -285,15 +285,16 @@
             </header>
 
             <div class="scroll-body rl-body">
-                <!-- Animated Wheel Stage -->
-                <div class="rl-wheel-stage">
-                    <div id="rl-fx-layer" class="fx-layer" aria-hidden="true"></div>
-                    <canvas id="rl-wheel-canvas" class="rl-wheel-canvas" width="236" height="236"></canvas>
-                    <div id="rl-result-badge" class="rl-result-badge hidden"></div>
+                <!-- Compact Mini-Wheel + History Header (during betting) -->
+                <div class="rl-compact-bar">
+                    <div class="rl-mini-wheel-wrap">
+                        <canvas id="rl-mini-wheel-canvas" class="rl-mini-wheel-canvas" width="84" height="84"></canvas>
+                    </div>
+                    <div class="rl-compact-info">
+                        <div id="rl-last-summary" class="rl-last-summary">0–36 · European Single-Zero</div>
+                        <div id="rl-history" class="rl-history"></div>
+                    </div>
                 </div>
-
-                <!-- Recent Spins History -->
-                <div id="rl-history" class="rl-history"></div>
 
                 <!-- Inside Bet Type Selector (Straight 35:1, Split 17:1, Street 11:1, Corner 8:1) -->
                 <div class="rl-mode-bar">
@@ -304,17 +305,17 @@
                 </div>
                 <div id="rl-split-hint" class="rl-split-hint hidden"></div>
 
-                <!-- Full European Roulette Felt (0, 1–36, Columns, Dozens, Even-Money Outside Bets) -->
+                <!-- Classic Monte Carlo European Roulette Baize Felt -->
                 <div class="rl-felt">
                     <!-- Zero Cell -->
                     <button type="button" class="rl-cell rl-num rl-zero green" data-num="0" onclick="rlTapNumber(0)">
-                        <span class="rl-num-txt">0</span>
+                        <span class="rl-num-oval green">0</span>
                         <span class="rl-chip-badge hidden" id="rl-chip-straight-0"></span>
                     </button>
 
                     <!-- Main Felt Columns: Outside + Dozens + 3x12 Number Grid -->
                     <div class="rl-table-layout">
-                        <!-- Left Rail: 1-18 / EVEN / RED / BLACK / ODD / 19-36 -->
+                        <!-- Left Rail: 1-18 / EVEN / RED ◆ / BLACK ◆ / ODD / 19-36 -->
                         <div class="rl-outside-rail">
                             <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('low','low','1–18')">
                                 <span>1–18</span>
@@ -324,12 +325,12 @@
                                 <span id="rl-out-even">ЧЁТ</span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-even-even"></span>
                             </button>
-                            <button type="button" class="rl-cell rl-outside rl-red-bet" onclick="rlPlaceOutside('red','red','RED')">
-                                <span id="rl-out-red">КРАСНОЕ</span>
+                            <button type="button" class="rl-cell rl-outside rl-diamond-cell" onclick="rlPlaceOutside('red','red','RED')" aria-label="Red">
+                                <span class="rl-diamond red"></span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-red-red"></span>
                             </button>
-                            <button type="button" class="rl-cell rl-outside rl-black-bet" onclick="rlPlaceOutside('black','black','BLACK')">
-                                <span id="rl-out-black">ЧЁРНОЕ</span>
+                            <button type="button" class="rl-cell rl-outside rl-diamond-cell" onclick="rlPlaceOutside('black','black','BLACK')" aria-label="Black">
+                                <span class="rl-diamond black"></span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-black-black"></span>
                             </button>
                             <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('odd','odd','ODD')">
@@ -344,15 +345,15 @@
 
                         <!-- Middle Rail: 1st 12 / 2nd 12 / 3rd 12 -->
                         <div class="rl-dozens-rail">
-                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','1','1st 12')">
+                            <button type="button" class="rl-cell rl-outside rl-dozen-cell" onclick="rlPlaceOutside('dozen','1','1st 12')">
                                 <span>1–12</span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-dozen-1"></span>
                             </button>
-                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','2','2nd 12')">
+                            <button type="button" class="rl-cell rl-outside rl-dozen-cell" onclick="rlPlaceOutside('dozen','2','2nd 12')">
                                 <span>13–24</span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-dozen-2"></span>
                             </button>
-                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','3','3rd 12')">
+                            <button type="button" class="rl-cell rl-outside rl-dozen-cell" onclick="rlPlaceOutside('dozen','3','3rd 12')">
                                 <span>25–36</span>
                                 <span class="rl-chip-badge hidden" id="rl-chip-dozen-3"></span>
                             </button>
@@ -365,6 +366,18 @@
 
                 <!-- Active Bets Removable Chips Strip -->
                 <div id="rl-active-bets" class="rl-active-bets hidden"></div>
+            </div>
+
+            <!-- Full-Screen Spotlight Wheel Overlay (expands to foreground while spinning) -->
+            <div id="rl-spin-overlay" class="rl-spin-overlay hidden" onclick="rlDismissOverlay()">
+                <div class="rl-spotlight-card" onclick="event.stopPropagation()">
+                    <div class="rl-wheel-stage">
+                        <div id="rl-fx-layer" class="fx-layer" aria-hidden="true"></div>
+                        <canvas id="rl-wheel-canvas" class="rl-wheel-canvas" width="290" height="290"></canvas>
+                        <div id="rl-result-badge" class="rl-result-badge hidden"></div>
+                    </div>
+                    <div id="rl-overlay-outcome" class="rl-overlay-outcome hidden"></div>
+                </div>
             </div>
 
             <!-- Roulette Sticky Bottom Control Dock -->
@@ -391,6 +404,6 @@
         </section>
     </div>
 
-    <script type="module" src="app.js?v=8"></script>
+    <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

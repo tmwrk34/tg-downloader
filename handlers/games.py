@@ -24,7 +24,7 @@ from utils.responses import safe_reply
 logger = logging.getLogger(__name__)
 
 games_router = Router(name="games")
-WEBAPP_ASSET_VERSION = "8"
+WEBAPP_ASSET_VERSION = "9"
 
 
 def _get_webapp_public_url() -> str | None:

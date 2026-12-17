@@ -1,4 +1,4 @@
-// Telegram WebApp Tavern Casino Client Entrypoint (v8 • Casino Hub + Poker Rooms + European Roulette)
+// Telegram WebApp Tavern Casino Client Entrypoint (v9 • Polished Casino Hub + Spotlight Roulette)
 
 import {
     animatePotCounter,
@@ -6,7 +6,7 @@ import {
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=8";
+} from "./js/fx.js?v=9";
 import {
     createCustomPokerRoom,
     getWalletBalance,
@@ -17,14 +17,14 @@ import {
     rerenderHubTranslations,
     selectBlindsPreset,
     setLocalWalletBalance,
-} from "./js/hub.js?v=8";
+} from "./js/hub.js?v=9";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=8";
+} from "./js/i18n.js?v=9";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -34,9 +34,10 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=8";
+} from "./js/raise.js?v=9";
 import {
     clearRouletteBets,
+    dismissRouletteOverlay,
     doubleRouletteBets,
     drawWheel,
     initRouletteController,
@@ -50,8 +51,8 @@ import {
     spinRoulette,
     tapRouletteNumber,
     undoRouletteBet,
-} from "./js/roulette.js?v=8";
-import { syncTurnTimer } from "./js/timer.js?v=8";
+} from "./js/roulette.js?v=9";
+import { syncTurnTimer } from "./js/timer.js?v=9";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -777,6 +778,7 @@ Object.assign(window, {
     rlDouble: doubleRouletteBets,
     rlRemoveBet: removeRouletteBetByKey,
     rlSpin: spinRoulette,
+    rlDismissOverlay: dismissRouletteOverlay,
 });
 
 window.addEventListener("DOMContentLoaded", bootstrap);

@@ -1,7 +1,7 @@
 // Full European Single-Zero (0–36) Roulette with Canvas Wheel Animation & Full Betting Felt (v8)
 
-import { haptic, spawnWinnerConfetti } from "./fx.js?v=8";
-import { t } from "./i18n.js?v=8";
+import { haptic } from "./fx.js?v=9";
+import { t } from "./i18n.js?v=9";
 
 const WHEEL_ORDER = [
     0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20,
@@ -86,18 +86,21 @@ export async function loadRouletteHistory() {
     } catch (_) {}
 }
 
+let overlayDismissTimer = null;
+let canDismissOverlay = false;
+
 function buildNumberGrid() {
     const grid = document.getElementById("rl-numbers-grid");
     if (!grid) return;
 
-    // 12 rows x 3 columns (1,2,3 ... 34,35,36) — clean portrait mobile layout
+    // 12 rows x 3 columns (1,2,3 ... 34,35,36) — classic European baize with oval badges
     let html = "";
     for (let row = 0; row < 12; row++) {
         for (let col = 1; col <= 3; col++) {
             const num = row * 3 + col;
             const clr = numColor(num);
-            html += `<button type="button" class="rl-cell rl-num ${clr}" data-num="${num}" onclick="rlTapNumber(${num})">
-                <span class="rl-num-txt">${num}</span>
+            html += `<button type="button" class="rl-cell rl-num" data-num="${num}" onclick="rlTapNumber(${num})">
+                <span class="rl-num-oval ${clr}">${num}</span>
                 <span class="rl-chip-badge hidden" id="rl-chip-straight-${num}"></span>
             </button>`;
         }
@@ -110,6 +113,15 @@ function buildNumberGrid() {
         </button>`;
     }
     grid.innerHTML = html;
+}
+
+export function dismissRouletteOverlay() {
+    if (!canDismissOverlay) return;
+    clearTimeout(overlayDismissTimer);
+    const overlay = document.getElementById("rl-spin-overlay");
+    if (overlay) overlay.classList.add("hidden");
+    canDismissOverlay = false;
+    drawWheel();
 }
 
 export function setRouletteChip(val) {
@@ -371,37 +383,61 @@ export async function spinRoulette() {
     // Deduct wager visually right as wheel launches
     deps.setBalance(Math.max(0, deps.getBalance() - total));
 
+    // Bring enlarged wheel to the foreground spotlight overlay!
+    canDismissOverlay = false;
+    clearTimeout(overlayDismissTimer);
+    const overlay = document.getElementById("rl-spin-overlay");
     const resultBadge = document.getElementById("rl-result-badge");
+    const outcomeEl = document.getElementById("rl-overlay-outcome");
     if (resultBadge) resultBadge.classList.add("hidden");
+    if (outcomeEl) outcomeEl.classList.add("hidden");
+    if (overlay) overlay.classList.remove("hidden");
 
     await animateWheelToNumber(result.winning_number);
 
-    // Reveal outcome
+    // Reveal outcome on spotlight overlay
     isSpinning = false;
     deps.setBalance(result.balance);
     spinHistory = result.history || spinHistory;
     renderHistory();
     showResultBadge(result.winning_number, result.color);
 
+    const lastSummary = document.getElementById("rl-last-summary");
+    if (lastSummary) {
+        const clrLbl =
+            result.color === "green" ? t("rlZero") : result.color === "red" ? t("rlRed") : t("rlBlack");
+        lastSummary.textContent = `#${result.winning_number} · ${clrLbl}`;
+    }
+
     if (result.total_payout > 0) {
-        deps.showNotice(
-            t("rlWinToast", result.winning_number, result.total_payout, result.net_delta),
-            true
-        );
+        const winText = t("rlWinToast", result.winning_number, result.total_payout, result.net_delta);
+        if (outcomeEl) {
+            outcomeEl.textContent = winText;
+            outcomeEl.className = "rl-overlay-outcome win";
+        }
         const fxLayer = document.getElementById("rl-fx-layer");
         if (fxLayer) {
-            // Brief gold burst inside roulette stage
             spawnRouletteConfetti(fxLayer);
         }
         haptic("notify", "success");
     } else {
-        deps.showNotice(t("rlLoseToast", result.winning_number, result.total_bet), false);
+        const loseText = t("rlLoseToast", result.winning_number, result.total_bet);
+        if (outcomeEl) {
+            outcomeEl.textContent = loseText;
+            outcomeEl.className = "rl-overlay-outcome lose";
+        }
         haptic("notify", "warning");
     }
 
     activeBets = [];
     renderBetUI();
     deps.onSpinComplete();
+
+    // Let user admire the winning pocket for 1.8s (or tap early to return to table)
+    canDismissOverlay = true;
+    overlayDismissTimer = setTimeout(() => {
+        dismissRouletteOverlay();
+    }, 1850);
 }
 
 function showResultBadge(num, color) {
@@ -497,13 +533,22 @@ function animateWheelToNumber(targetNumber) {
 }
 
 export function drawWheel() {
-    const canvas = document.getElementById("rl-wheel-canvas");
-    if (!canvas) return;
+    const bigCanvas = document.getElementById("rl-wheel-canvas");
+    const miniCanvas = document.getElementById("rl-mini-wheel-canvas");
+    if (bigCanvas && bigCanvas.offsetParent !== null) {
+        renderWheelOnCanvas(bigCanvas, true);
+    }
+    if (miniCanvas && miniCanvas.offsetParent !== null) {
+        renderWheelOnCanvas(miniCanvas, false);
+    }
+}
+
+function renderWheelOnCanvas(canvas, showNumbers) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssSize = canvas.clientWidth || 236;
+    const cssSize = canvas.clientWidth || (showNumbers ? 290 : 84);
     if (canvas.width !== Math.round(cssSize * dpr)) {
         canvas.width = Math.round(cssSize * dpr);
         canvas.height = Math.round(cssSize * dpr);
@@ -569,18 +614,20 @@ export function drawWheel() {
         ctx.strokeStyle = i === highlightPocketIdx ? "#fde047" : "rgba(226, 184, 87, 0.72)";
         ctx.stroke();
 
-        // Pocket number
-        const midA = a0 + sliceAngle / 2;
-        const textR = (outerPocketR + innerPocketR) / 2 + 2;
-        ctx.save();
-        ctx.translate(cx + Math.cos(midA) * textR, cy + Math.sin(midA) * textR);
-        ctx.rotate(midA + Math.PI / 2);
-        ctx.fillStyle = i === highlightPocketIdx ? "#fef08a" : "#f8fafc";
-        ctx.font = `700 ${Math.max(8, Math.round(R * 0.088))}px -apple-system, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(String(num), 0, 0);
-        ctx.restore();
+        // Pocket number (rendered on full-size spotlight wheel)
+        if (showNumbers) {
+            const midA = a0 + sliceAngle / 2;
+            const textR = (outerPocketR + innerPocketR) / 2 + 2;
+            ctx.save();
+            ctx.translate(cx + Math.cos(midA) * textR, cy + Math.sin(midA) * textR);
+            ctx.rotate(midA + Math.PI / 2);
+            ctx.fillStyle = i === highlightPocketIdx ? "#fef08a" : "#f8fafc";
+            ctx.font = `700 ${Math.max(8, Math.round(R * 0.088))}px -apple-system, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(num), 0, 0);
+            ctx.restore();
+        }
     }
 
     // 3. Inner emerald cone & rotating brass turret
