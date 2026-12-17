@@ -15,6 +15,7 @@ from aiohttp import WSMsgType, web
 from services.games.auth import validate_telegram_init_data
 from services.games.manager import games_manager
 from services.games.poker.engine import PokerTable
+from services.games.poker.evaluator import evaluate_hand
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,9 @@ class GamesWebServer:
         self._setup_routes()
 
     def _setup_routes(self) -> None:
+        self.app.router.add_get("/", self._handle_root_redirect)
+        self.app.router.add_get("/poker", self._handle_root_redirect)
+        self.app.router.add_get("/poker/", self._handle_root_redirect)
         self.app.router.add_get("/api/health", self._handle_health)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
 
@@ -53,8 +57,30 @@ class GamesWebServer:
         poker_webapp_dir.mkdir(parents=True, exist_ok=True)
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
+    async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
+        qs = f"?{request.query_string}" if request.query_string else ""
+        raise web.HTTPFound(location=f"/poker/index.html{qs}")
+
     async def _handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "tavern-games-server"})
+
+    @staticmethod
+    def _serialize_state(table: PokerTable, viewer_user_id: int | None) -> dict[str, Any]:
+        state = table.to_view_dict(viewer_user_id=viewer_user_id)
+        state["small_blind"] = table.small_blind
+        state["big_blind"] = table.big_blind
+        hand_rank = ""
+        if viewer_user_id is not None:
+            player = table.get_player(viewer_user_id)
+            if player and player.hole_cards and table.community_cards:
+                try:
+                    hand_rank = evaluate_hand(
+                        player.hole_cards + table.community_cards
+                    ).description_uk
+                except Exception:
+                    hand_rank = ""
+        state["viewer_hand_rank"] = hand_rank
+        return state
 
     async def _handle_poker_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=25.0)
@@ -102,7 +128,7 @@ class GamesWebServer:
         await ws.send_json(
             {
                 "type": "state",
-                "data": table.to_view_dict(viewer_user_id=user_id),
+                "data": self._serialize_state(table, viewer_user_id=user_id),
             }
         )
 
@@ -170,6 +196,10 @@ class GamesWebServer:
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
 
+    async def broadcast_table_state(self, table: PokerTable) -> None:
+        """Public helper to broadcast state updates to all active WebApp clients."""
+        await self._broadcast_table_state(table)
+
     async def _broadcast_table_state(self, table: PokerTable) -> None:
         """Broadcast state updates to all active WebApp clients with their individual hole cards."""
         chat_id = table.chat_id
@@ -183,7 +213,7 @@ class GamesWebServer:
                 dead_connections.add(ws)
                 continue
             viewer_uid = self._ws_user_map.get(ws)
-            state_dict = table.to_view_dict(viewer_user_id=viewer_uid)
+            state_dict = self._serialize_state(table, viewer_user_id=viewer_uid)
             try:
                 await ws.send_json({"type": "state", "data": state_dict})
             except Exception as e:

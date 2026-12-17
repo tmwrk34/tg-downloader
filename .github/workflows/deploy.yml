@@ -62,6 +62,7 @@ jobs:
           MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY || vars.MUNITO_API_KEY }}
           MUNITO_MODEL: ${{ vars.MUNITO_MODEL || secrets.MUNITO_MODEL }}
           MUNITO_BASE_URL: ${{ vars.MUNITO_BASE_URL || secrets.MUNITO_BASE_URL }}
+          WEBAPP_PUBLIC_URL: ${{ vars.WEBAPP_PUBLIC_URL || secrets.WEBAPP_PUBLIC_URL || 'https://poker.chipilab.space' }}
         run: |
           cat << EOF > .env
           BOT_TOKEN=${BOT_TOKEN}
@@ -72,6 +73,7 @@ jobs:
           MUNITO_API_KEY=${MUNITO_API_KEY}
           MUNITO_MODEL=${MUNITO_MODEL}
           MUNITO_BASE_URL=${MUNITO_BASE_URL}
+          WEBAPP_PUBLIC_URL=${WEBAPP_PUBLIC_URL}
           EOF
           chmod 600 .env
 

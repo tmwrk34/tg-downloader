@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 from aiogram import Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    WebAppInfo,
 )
 
 from filters.triggers import TriggerPhraseFilter
+from utils.proxy import bot_proxy as bot_ctx
 from utils.responses import safe_reply
 
 base_router = Router(name="base")
@@ -77,7 +79,43 @@ HELP_MANUAL_HTML = (
 
 
 @base_router.message(CommandStart())
-async def cmd_start(message: Message, is_admin: bool = False, is_private: bool = False) -> None:
+async def cmd_start(
+    message: Message,
+    command: CommandObject | None = None,
+    is_admin: bool = False,
+    is_private: bool = False,
+) -> None:
+    # Handle deep-link from group chats: `/start poker_<chat_id>` -> direct Mini App launch button
+    start_arg = (command.args or "").strip() if command else ""
+    if start_arg.startswith("poker_"):
+        raw_cid = start_arg[len("poker_") :]
+        try:
+            target_chat_id = int(raw_cid)
+        except ValueError:
+            target_chat_id = 0
+        cfg = getattr(bot_ctx, "config", None)
+        allowed = getattr(cfg, "allowed_chat_ids", set()) if cfg else set()
+        public_url = getattr(cfg, "webapp_public_url", None) if cfg else None
+        if target_chat_id and (not allowed or target_chat_id in allowed) and public_url:
+            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?chat_id={target_chat_id}"
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="🃏 Відкрити Покерний Стіл",
+                            web_app=WebAppInfo(url=webapp_url),
+                        )
+                    ]
+                ]
+            )
+            await message.answer(
+                "🍺 <b>Стіл Техаського Холдему готовий!</b>\n"
+                "Натисни кнопку нижче, щоб відкрити Mini App і приєднатися до роздачі:",
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+
     first_name = message.from_user.first_name if message.from_user else "user"
     status_suffix = " 👑 (Admin/Dev)" if is_admin and is_private else ""
 

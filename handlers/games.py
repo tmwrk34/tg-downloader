@@ -79,12 +79,30 @@ def _build_poker_card_html(table_view: dict) -> str:
     return "\n".join(lines)
 
 
-def _build_poker_keyboard(chat_id: int, bot_username: str | None = None) -> InlineKeyboardMarkup:
+async def _resolve_bot_username(active_bot: Bot) -> str | None:
+    bot_user = getattr(active_bot, "_cached_user", None)
+    if bot_user is None:
+        try:
+            bot_user = await bot._get_cached_bot_user(active_bot)
+        except Exception:
+            bot_user = None
+    username = getattr(bot_user, "username", None) if bot_user else None
+    return username if isinstance(username, str) and username.strip() else None
+
+
+def _build_poker_keyboard(
+    chat_id: int,
+    bot_username: str | None = None,
+    *,
+    is_private: bool = False,
+) -> InlineKeyboardMarkup:
     public_url = _get_webapp_public_url()
     rows = []
 
-    # 1. Main Action Button: Open WebApp if public URL or direct link configured
-    if public_url:
+    # 1. Main Action Button:
+    # Telegram Bot API only allows inline `web_app` buttons in private chats (groups return BUTTON_TYPE_INVALID).
+    # In groups, link to private `/start poker_<chat_id>` which opens the Mini App button in 1 tap!
+    if public_url and (is_private or chat_id > 0):
         webapp_url = f"{public_url.rstrip('/')}/poker/index.html?chat_id={chat_id}"
         rows.append(
             [
@@ -94,9 +112,8 @@ def _build_poker_keyboard(chat_id: int, bot_username: str | None = None) -> Inli
             ]
         )
     elif bot_username:
-        # Fallback to direct app link
-        direct_link = f"https://t.me/{bot_username}/poker?startapp=chat_{chat_id}"
-        rows.append([InlineKeyboardButton(text="🍺 Відкрити Стіл (Mini App)", url=direct_link)])
+        deep_link = f"https://t.me/{bot_username}?start=poker_{chat_id}"
+        rows.append([InlineKeyboardButton(text="🍺 Відкрити Стіл (Mini App)", url=deep_link)])
 
     # 2. In-Chat Quick Action Buttons
     rows.append(
@@ -152,11 +169,11 @@ async def poker_table_handler(message: Message, bot: Bot) -> None:
     table = games_manager.get_or_create_poker_table(chat_id)
     view = table.to_view_dict()
 
-    bot_user = getattr(bot, "_cached_user", None)
-    bot_username = getattr(bot_user, "username", None) if bot_user else None
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
 
     card_text = _build_poker_card_html(view)
-    kb = _build_poker_keyboard(chat_id, bot_username)
+    kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
     await safe_reply(message, card_text, reply_markup=kb, parse_mode="HTML")
 
 
@@ -168,11 +185,15 @@ async def on_launch_poker_callback(callback: CallbackQuery, bot: Bot) -> None:
     table = games_manager.get_or_create_poker_table(chat_id)
     view = table.to_view_dict()
 
-    bot_user = getattr(bot, "_cached_user", None)
-    bot_username = getattr(bot_user, "username", None) if bot_user else None
+    bot_username = await _resolve_bot_username(bot)
+    is_private = bool(
+        callback.message
+        and isinstance(callback.message, Message)
+        and callback.message.chat.type == "private"
+    )
 
     card_text = _build_poker_card_html(view)
-    kb = _build_poker_keyboard(chat_id, bot_username)
+    kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
     if callback.message:
         await callback.message.edit_text(card_text, reply_markup=kb, parse_mode="HTML")
     await callback.answer()
@@ -247,12 +268,26 @@ async def on_poker_action_callback(callback: CallbackQuery, bot: Bot) -> None:
 
         await callback.answer(msg if not ok else f"Хід зроблено: {msg}", show_alert=not ok)
 
+    # Sync live WebApp clients connected to this table
+    from utils.proxy import bot_proxy
+
+    ws_server = getattr(bot_proxy, "games_web_server", None)
+    if ws_server is not None:
+        try:
+            await ws_server.broadcast_table_state(table)
+        except Exception:
+            pass
+
     # Re-render message card in chat
     view = table.to_view_dict()
-    bot_user = getattr(bot, "_cached_user", None)
-    bot_username = getattr(bot_user, "username", None) if bot_user else None
+    bot_username = await _resolve_bot_username(bot)
+    is_private = bool(
+        callback.message
+        and isinstance(callback.message, Message)
+        and callback.message.chat.type == "private"
+    )
     card_text = _build_poker_card_html(view)
-    kb = _build_poker_keyboard(chat_id, bot_username)
+    kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
 
     if callback.message:
         try:

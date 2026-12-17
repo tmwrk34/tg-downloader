@@ -25,7 +25,7 @@ body {
     background-color: var(--bg-dark);
     color: var(--text-light);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -34,7 +34,7 @@ body {
 #app {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100dvh;
     max-width: 600px;
     margin: 0 auto;
     width: 100%;
@@ -216,6 +216,74 @@ body {
 .seat-chips {
     font-size: 10px;
     color: var(--gold);
+}
+
+.seat-avatar-wrap {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    margin: 0 auto 3px;
+}
+
+.dealer-chip {
+    position: absolute;
+    right: -6px;
+    bottom: -3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--gold);
+    color: #12100e;
+    font-size: 9px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.seat-bet {
+    margin-top: 2px;
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    color: var(--gold-light);
+    font-size: 9px;
+    font-weight: 600;
+}
+
+.seat-mini-cards {
+    display: flex;
+    justify-content: center;
+    gap: 3px;
+    margin-top: 2px;
+}
+
+.mini-card {
+    background: var(--card-bg);
+    border-radius: 3px;
+    padding: 1px 3px;
+    font-size: 9px;
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.mini-card.red { color: var(--card-red); }
+.mini-card.black { color: var(--card-black); }
+
+.seat.folded {
+    opacity: 0.45;
+}
+
+.seat.winner .seat-avatar {
+    border-color: #f1c40f;
+    box-shadow: 0 0 14px rgba(241, 196, 15, 0.95);
+}
+
+.seat.is-me .seat-name {
+    color: var(--gold-light);
 }
 
 /* 6 Seats Coordinates */

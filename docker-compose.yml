@@ -9,6 +9,8 @@ services:
       - no-new-privileges:true
     env_file:
       - .env
+    ports:
+      - "127.0.0.1:8088:8080"
     volumes:
       - bot_downloads:/app/downloads
       - ./data:/app/data
