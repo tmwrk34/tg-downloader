@@ -969,7 +969,7 @@ async def stt_command_handler(message: Message) -> None:
     if not has_media:
         await safe_reply(
             message,
-            "🎙 Відповіси командою <code>/stt</code> (або <code>/stt ua</code> / <code>/stt en</code>) на голосове, кружечок, відео чи аудіо.",
+            "🎙 Ответь командой <code>/stt</code> (или <code>/stt ua</code> / <code>/stt en</code>) на голосовое, кружок, видео или аудио.",
             parse_mode="HTML",
         )
         return
@@ -991,7 +991,7 @@ async def stt_command_handler(message: Message) -> None:
     if not audio_bytes:
         await safe_reply(
             message,
-            "❌ Не вдалося завантажити аудіофайл із Telegram (перевір розмір або права доступу локального Bot API).",
+            "❌ Не удалось скачать аудиофайл из Telegram (проверь размер или права локального Bot API).",
         )
         return
 
@@ -1006,16 +1006,16 @@ async def stt_command_handler(message: Message) -> None:
             filename=audio_fname or "audio.mp3",
         )
         final_text = transcript
-        header = "🎙 <b>Розшифровка:</b>"
+        header = "🎙 <b>Расшифровка:</b>"
         if transcript and target_lang:
             lang_name, lang_badge = target_lang
             translated = await bot.munito_service.translate_text(transcript, lang_name)
             if translated:
                 final_text = translated
-                header = f"🎙 <b>Розшифровка ({html.escape(lang_badge)}):</b>"
+                header = f"🎙 <b>Расшифровка ({html.escape(lang_badge)}):</b>"
 
     if not final_text:
-        await safe_reply(message, "❌ Не вдалося розпізнати мовлення в цьому аудіо.")
+        await safe_reply(message, "❌ Не удалось распознать речь в этом аудио.")
         return
 
     await safe_reply(

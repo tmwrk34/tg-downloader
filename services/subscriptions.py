@@ -413,7 +413,7 @@ async def poll_subscriptions_once(
                 await dl_extras.update_last_item(sub.sub_id, latest.item_id)
                 icon = "📺" if sub.platform == "youtube" else "🎵"
                 msg_text = (
-                    f"{icon} <b>Нове відео від {html.escape(sub.channel_name)}!</b>\n"
+                    f"{icon} <b>Новое видео от {html.escape(sub.channel_name)}!</b>\n"
                     f"{html.escape(latest.title)}\n\n"
                     f"{latest.url}"
                 )

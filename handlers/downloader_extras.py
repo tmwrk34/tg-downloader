@@ -534,7 +534,7 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
     if not await is_chat_admin(message.bot, chat_id, user_id):
-        await safe_reply(message, "⚠️ Лише адміністратори чату можуть керувати підписками.")
+        await safe_reply(message, "⚠️ Только администраторы чата могут управлять подписками.")
         return
 
     raw = (command.args or "").strip()
@@ -544,20 +544,20 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
     if not raw:
         await safe_reply(
             message,
-            "🔔 Використання (або відповіси <code>/sub</code> на повідомлення з посиланням):\n"
-            "• <code>/sub https://youtube.com/@channel</code> або <code>/sub yt @channel</code>\n"
-            "• <code>/sub https://tiktok.com/@username</code> або <code>/sub tt @username</code>\n"
-            "Переглянути підписки: <code>/subs_list</code> | Відписатись: <code>/unsub &lt;id/назва&gt;</code>",
+            "🔔 Использование (или ответь <code>/sub</code> на сообщение со ссылкой):\n"
+            "• <code>/sub https://youtube.com/@channel</code> или <code>/sub yt @channel</code>\n"
+            "• <code>/sub https://tiktok.com/@username</code> или <code>/sub tt @username</code>\n"
+            "Список подписок: <code>/subs_list</code> | Отписаться: <code>/unsub &lt;id/название&gt;</code>",
             parse_mode="HTML",
         )
         return
 
-    status = await safe_reply(message, "🔎 Перевіряю канал... ⏳")
+    status = await safe_reply(message, "🔎 Проверяю канал... ⏳")
     resolved = await resolve_subscription_target(raw)
     if resolved is None:
         await status.edit_text(
-            "❌ Не вдалося розпізнати YouTube або TikTok канал.\n"
-            "Спробуй: <code>/sub tt @username</code> або <code>/sub yt @channel</code>",
+            "❌ Не удалось распознать YouTube или TikTok канал.\n"
+            "Попробуй: <code>/sub tt @username</code> или <code>/sub yt @channel</code>",
             parse_mode="HTML",
         )
         return
@@ -574,14 +574,14 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
         )
     except Exception as exc:
         await status.edit_text(
-            f"❌ Не вдалося зберегти підписку: <code>{html.escape(str(exc)[:180])}</code>",
+            f"❌ Не удалось сохранить подписку: <code>{html.escape(str(exc)[:180])}</code>",
             parse_mode="HTML",
         )
         return
     icon = "📺" if platform == "youtube" else "🎵"
     await status.edit_text(
-        f"✅ {icon} Підписку додано: <b>{html.escape(sub.channel_name)}</b> (<code>#{sub.sub_id}</code>)\n"
-        "Бот автоматично сповіщатиме чат про нові відео!",
+        f"✅ {icon} Подписка добавлена: <b>{html.escape(sub.channel_name)}</b> (<code>#{sub.sub_id}</code>)\n"
+        "Бот будет автоматически присылать новые видео в этот чат!",
         parse_mode="HTML",
     )
 
@@ -591,24 +591,24 @@ async def unsubscribe_command_handler(message: Message, command: CommandObject) 
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
     if not await is_chat_admin(message.bot, chat_id, user_id):
-        await safe_reply(message, "⚠️ Лише адміністратори чату можуть керувати підписками.")
+        await safe_reply(message, "⚠️ Только администраторы чата могут управлять подписками.")
         return
 
     ident = (command.args or "").strip()
     if not ident:
         await safe_reply(
-            message, "Використання: <code>/unsub &lt;id або назва&gt;</code>", parse_mode="HTML"
+            message, "Использование: <code>/unsub &lt;id или название&gt;</code>", parse_mode="HTML"
         )
         return
 
     removed = await bot.dl_extras.remove_subscription(chat_id, ident)
     if removed:
         await safe_reply(
-            message, f"🗑 Підписку <code>{html.escape(ident)}</code> видалено.", parse_mode="HTML"
+            message, f"🗑 Подписка <code>{html.escape(ident)}</code> удалена.", parse_mode="HTML"
         )
     else:
         await safe_reply(
-            message, f"⚠️ Підписку <code>{html.escape(ident)}</code> не знайдено.", parse_mode="HTML"
+            message, f"⚠️ Подписка <code>{html.escape(ident)}</code> не найдена.", parse_mode="HTML"
         )
 
 
@@ -618,16 +618,16 @@ async def list_subscriptions_command_handler(message: Message) -> None:
     if not subs:
         await safe_reply(
             message,
-            "🔔 У цьому чаті немає активних підписок.\nДодати: <code>/sub https://youtube.com/@channel</code>",
+            "🔔 В этом чате нет активных подписок.\nДобавить: <code>/sub https://youtube.com/@channel</code>",
             parse_mode="HTML",
         )
         return
 
-    lines = ["🔔 <b>Активні підписки чату:</b>\n"]
+    lines = ["🔔 <b>Активные подписки чата:</b>\n"]
     for s in subs:
         icon = "📺" if s.platform == "youtube" else "🎵"
         lines.append(f"• <code>#{s.sub_id}</code> {icon} <b>{html.escape(s.channel_name)}</b>")
-    lines.append("\nВідписатись: <code>/unsub &lt;id&gt;</code>")
+    lines.append("\nОтписаться: <code>/unsub &lt;id&gt;</code>")
     await safe_reply(message, "\n".join(lines), parse_mode="HTML")
 
 
