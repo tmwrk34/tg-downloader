@@ -71,12 +71,12 @@ class GamesWebServer:
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?v=4&{request.query_string}" if request.query_string else "?v=4"
+        qs = f"?v=5&{request.query_string}" if request.query_string else "?v=5"
         return web.HTTPFound(location=f"/poker/index.html{qs}")
 
     async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
-        if request.query.get("v") != "4":
-            qs = f"?v=4&{request.query_string}" if request.query_string else "?v=4"
+        if request.query.get("v") != "5":
+            qs = f"?v=5&{request.query_string}" if request.query_string else "?v=5"
             return web.HTTPFound(location=f"/poker/index.html{qs}")
         return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 

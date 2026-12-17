@@ -31,7 +31,18 @@ const I18N = {
         btnCheck: "Чек",
         btnCall: (n) => (n ? `Колл ${n}` : "Колл"),
         btnRaise: "Рейз",
-        btnRaiseConfirm: "Подтвердить рейз",
+        btnRaiseConfirm: (n) => `Рейз ${n} 🪙`,
+        btnAllInConfirm: (n) => `🔥 ALL-IN ${n} 🪙`,
+        raiseTo: "Рейз до",
+        cancel: "Отмена",
+        stageLabels: {
+            preflop: "ПРЕФЛОП",
+            flop: "ФЛОП",
+            turn: "ТЁРН",
+            river: "РИВЕР",
+            showdown: "ШОУДАУН",
+            ended: "ИТОГИ",
+        },
     },
     en: {
         brand: "Hold'em",
@@ -58,7 +69,18 @@ const I18N = {
         btnCheck: "Check",
         btnCall: (n) => (n ? `Call ${n}` : "Call"),
         btnRaise: "Raise",
-        btnRaiseConfirm: "Confirm raise",
+        btnRaiseConfirm: (n) => `Raise ${n} 🪙`,
+        btnAllInConfirm: (n) => `🔥 ALL-IN ${n} 🪙`,
+        raiseTo: "Raise to",
+        cancel: "Cancel",
+        stageLabels: {
+            preflop: "PREFLOP",
+            flop: "FLOP",
+            turn: "TURN",
+            river: "RIVER",
+            showdown: "SHOWDOWN",
+            ended: "SHOWDOWN",
+        },
     },
 };
 
@@ -93,11 +115,15 @@ function applyStaticTranslations() {
     setText("btn-fold", t("btnFold"));
     setText("btn-check", t("btnCheck"));
     setText("btn-raise", t("btnRaise"));
-    setText("btn-raise-confirm", t("btnRaiseConfirm"));
+    setText("raise-title", t("raiseTo"));
+    setText("btn-raise-cancel", t("cancel"));
     setText("btn-rebuy", t("btnRebuy"));
     setText("btn-stand", t("btnStand"));
 
     setStatusBadge(lastStatusKey, lastStatusCls);
+    if (currentTable && currentTable.viewer_actions?.is_my_turn) {
+        updateRaiseDisplay();
+    }
 }
 
 function toggleLanguage() {
@@ -117,6 +143,141 @@ let myUserId = null;
 let chatId = null;
 let authFailed = false;
 let reconnectTimer = null;
+
+// Animation diff state
+let prevState = {
+    stage: null,
+    pot: 0,
+    communityCount: 0,
+    myCardsKey: "",
+    winnersKey: "",
+    wasMyTurn: false,
+    seats: {},
+};
+let stageBannerTimer = null;
+let potAnimFrame = null;
+
+function haptic(type, style = "light") {
+    try {
+        if (!tg?.HapticFeedback) return;
+        if (type === "impact") tg.HapticFeedback.impactOccurred(style);
+        else if (type === "notify") tg.HapticFeedback.notificationOccurred(style);
+        else if (type === "select") tg.HapticFeedback.selectionChanged();
+    } catch (_) {}
+}
+
+function getRelativeCenter(el, container) {
+    if (!el || !container) return null;
+    const r = el.getBoundingClientRect();
+    const c = container.getBoundingClientRect();
+    return {
+        x: r.left - c.left + r.width / 2,
+        y: r.top - c.top + r.height / 2,
+    };
+}
+
+function spawnFlyingChip(fromEl, toEl, delayMs = 0) {
+    const fx = document.getElementById("fx-layer");
+    if (!fx || !fromEl || !toEl) return;
+    const start = getRelativeCenter(fromEl, fx);
+    const end = getRelativeCenter(toEl, fx);
+    if (!start || !end) return;
+
+    setTimeout(() => {
+        const chip = document.createElement("div");
+        chip.className = "flying-chip";
+        chip.style.left = `${start.x}px`;
+        chip.style.top = `${start.y}px`;
+        fx.appendChild(chip);
+
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                chip.style.left = `${end.x}px`;
+                chip.style.top = `${end.y}px`;
+                chip.style.transform = "translate(-50%, -50%) scale(0.72)";
+            });
+        });
+        setTimeout(() => {
+            chip.style.opacity = "0";
+            setTimeout(() => chip.remove(), 220);
+        }, 440);
+    }, delayMs);
+}
+
+function spawnWinnerConfetti(targetEl) {
+    const fx = document.getElementById("fx-layer");
+    if (!fx || !targetEl) return;
+    const center = getRelativeCenter(targetEl, fx);
+    if (!center) return;
+
+    const colors = ["#fbbf24", "#fde68a", "#22c55e", "#f97316", "#ffffff"];
+    for (let i = 0; i < 18; i++) {
+        const dot = document.createElement("div");
+        dot.className = "confetti-dot";
+        dot.style.left = `${center.x}px`;
+        dot.style.top = `${center.y}px`;
+        dot.style.background = colors[i % colors.length];
+        fx.appendChild(dot);
+
+        const angle = (Math.PI * 2 * i) / 18 + (Math.random() - 0.5) * 0.35;
+        const dist = 36 + Math.random() * 58;
+        const dx = Math.cos(angle) * dist;
+        const dy = Math.sin(angle) * dist - 14;
+        const rot = Math.round((Math.random() - 0.5) * 320);
+
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                dot.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) rotate(${rot}deg) scale(0.35)`;
+                dot.style.opacity = "0";
+            });
+        });
+        setTimeout(() => dot.remove(), 1000);
+    }
+}
+
+function showStageBanner(stage) {
+    const banner = document.getElementById("stage-banner");
+    const labels = t("stageLabels");
+    const label = labels && labels[stage];
+    if (!banner || !label) return;
+    banner.textContent = label;
+    banner.classList.remove("hidden");
+    banner.style.animation = "none";
+    void banner.offsetWidth;
+    banner.style.animation = "";
+    clearTimeout(stageBannerTimer);
+    stageBannerTimer = setTimeout(() => banner.classList.add("hidden"), 1550);
+}
+
+function animatePotCounter(fromVal, toVal) {
+    const el = document.getElementById("pot-amount");
+    const pill = document.getElementById("pot-pill");
+    if (!el) return;
+    if (potAnimFrame) cancelAnimationFrame(potAnimFrame);
+
+    if (fromVal === toVal || toVal === 0) {
+        el.textContent = toVal;
+        return;
+    }
+
+    if (pill && toVal > fromVal) {
+        pill.classList.remove("pot-bump");
+        void pill.offsetWidth;
+        pill.classList.add("pot-bump");
+    }
+
+    const startTime = performance.now();
+    const duration = 260;
+    const step = (now) => {
+        const progress = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        el.textContent = Math.round(fromVal + (toVal - fromVal) * eased);
+        if (progress < 1) {
+            potAnimFrame = requestAnimationFrame(step);
+        }
+    };
+    potAnimFrame = requestAnimationFrame(step);
+}
 
 function resolveInitData() {
     if (tg?.initData && tg.initData.length > 0) {
@@ -314,23 +475,42 @@ function showNotice(text, isSuccess) {
 
 function renderTableState(data) {
     currentTable = data;
+    const potPillEl = document.getElementById("pot-pill");
 
     // 1. Header blinds, pot & action feed
     if (data.small_blind && data.big_blind) {
         document.getElementById("blind-info").textContent =
             `${data.small_blind} / ${data.big_blind}`;
     }
-    document.getElementById("pot-amount").textContent = data.pot ?? 0;
+    const newPot = data.pot ?? 0;
+    animatePotCounter(prevState.pot, newPot);
     document.getElementById("action-summary").textContent = data.last_action || t("tapReady");
 
-    // 2. Community Cards
+    // Stage transition flash
+    if (
+        prevState.stage !== null &&
+        data.stage !== prevState.stage &&
+        data.stage !== "waiting"
+    ) {
+        showStageBanner(data.stage);
+        if (data.stage === "flop" || data.stage === "turn" || data.stage === "river") {
+            haptic("impact", "light");
+        }
+    }
+
+    // 2. Community Cards (animate only newly dealt cards)
     const ccContainer = document.getElementById("community-cards");
     ccContainer.innerHTML = "";
     const community = data.community_cards || [];
     for (let i = 0; i < 5; i++) {
         const cardStr = community[i];
         if (cardStr) {
-            ccContainer.appendChild(buildPlayingCardEl(cardStr));
+            const cardEl = buildPlayingCardEl(cardStr);
+            if (i >= prevState.communityCount) {
+                cardEl.classList.add("card-deal-in");
+                cardEl.style.animationDelay = `${(i - prevState.communityCount) * 85}ms`;
+            }
+            ccContainer.appendChild(cardEl);
         } else {
             const slot = document.createElement("div");
             slot.className = "card-slot empty";
@@ -338,10 +518,24 @@ function renderTableState(data) {
         }
     }
 
-    // 3. Winner user IDs for showdown highlight
-    const winnerIds = new Set((data.winners || []).map((w) => w.user_id));
+    // 3. Winner user IDs & celebration banner
+    const winners = data.winners || [];
+    const winnerIds = new Set(winners.map((w) => w.user_id));
+    const winnersKey = winners.map((w) => `${w.user_id}:${w.amount_won}`).join("|");
+    const winnerBanner = document.getElementById("winner-banner");
+    if (winnerBanner) {
+        if (winners.length > 0 && (data.stage === "ended" || data.stage === "showdown")) {
+            const summary = winners
+                .map((w) => `🏆 ${w.display_name} +${w.amount_won} 🪙`)
+                .join("  •  ");
+            winnerBanner.textContent = summary;
+            winnerBanner.classList.remove("hidden");
+        } else {
+            winnerBanner.classList.add("hidden");
+        }
+    }
 
-    // 4. Render 6 Seats
+    // 4. Render 6 Seats + track animations
     let iAmSeated = false;
     let myChips = 0;
     let myHoleCards = null;
@@ -350,10 +544,13 @@ function renderTableState(data) {
     let eligibleCount = 0;
     const isLobbyStage = data.stage === "waiting" || data.stage === "ended";
     const bigBlind = data.big_blind || 20;
+    const nextSeatsMap = {};
+    const newlyWinningSeatElems = [];
 
     (data.seats || []).forEach((seat, idx) => {
         const seatElem = document.getElementById(`seat-${idx}`);
         if (!seatElem) return;
+        const prevSeat = prevState.seats[idx];
 
         if (!seat) {
             seatElem.className = `seat seat-pos-${idx} empty`;
@@ -365,6 +562,13 @@ function renderTableState(data) {
             `;
             return;
         }
+
+        nextSeatsMap[idx] = {
+            user_id: seat.user_id,
+            current_bet: seat.current_bet,
+            is_ready: Boolean(seat.is_ready),
+            status: seat.status,
+        };
 
         if (seat.chips >= bigBlind) {
             eligibleCount += 1;
@@ -378,23 +582,31 @@ function renderTableState(data) {
         const isAllIn = seat.status === "all_in";
         const isMe = seat.user_id === myUserId;
 
+        const justJoined = !prevSeat || prevSeat.user_id !== seat.user_id;
+        const justReadied = prevSeat && !prevSeat.is_ready && seat.is_ready;
+        const betIncreased = prevSeat && seat.current_bet > prevSeat.current_bet;
+        const justAllIn = prevSeat && prevSeat.status !== "all_in" && isAllIn;
+
         const classes = ["seat", `seat-pos-${idx}`];
         if (isTurn) classes.push("active-turn");
         if (isFolded) classes.push("folded");
+        if (isAllIn) classes.push("all-in");
         if (isWinner) classes.push("winner");
         if (isMe) classes.push("is-me");
+        if (justJoined && prevState.stage !== null) classes.push("seat-join-in");
         seatElem.className = classes.join(" ");
 
         const dealerBadge = isDealer ? '<span class="dealer-chip">D</span>' : "";
         const readyBadge =
             isLobbyStage && seat.is_ready
-                ? `<div class="seat-ready-badge">${escapeHtml(t("readyBadge"))}</div>`
+                ? `<div class="seat-ready-badge ${justReadied ? "seat-ready-pop" : ""}">${escapeHtml(t("readyBadge"))}</div>`
                 : "";
+        const betPopCls = betIncreased ? " bet-pop" : "";
         const betPill =
             seat.current_bet > 0
-                ? `<div class="seat-bet">${isAllIn ? "ALL-IN " : ""}${seat.current_bet}</div>`
+                ? `<div class="seat-bet${betPopCls}">${isAllIn ? "ALL-IN " : ""}${seat.current_bet}</div>`
                 : isAllIn
-                ? '<div class="seat-bet">ALL-IN</div>'
+                ? `<div class="seat-bet${betPopCls}">ALL-IN</div>`
                 : "";
 
         let miniCardsHtml = "";
@@ -425,6 +637,21 @@ function renderTableState(data) {
             </div>
         `;
 
+        if (betIncreased && potPillEl) {
+            spawnFlyingChip(seatElem, potPillEl, 0);
+        }
+        if (justAllIn) {
+            haptic("impact", "heavy");
+            if (potPillEl) {
+                spawnFlyingChip(seatElem, potPillEl, 0);
+                spawnFlyingChip(seatElem, potPillEl, 90);
+                spawnFlyingChip(seatElem, potPillEl, 180);
+            }
+        }
+        if (isWinner && winnersKey && winnersKey !== prevState.winnersKey) {
+            newlyWinningSeatElems.push(seatElem);
+        }
+
         if (isMe) {
             iAmSeated = true;
             myChips = seat.chips;
@@ -433,11 +660,34 @@ function renderTableState(data) {
         }
     });
 
-    // 5. Render My Hole Cards, Hand Rank & Stack
+    // Winner celebration FX (chips flying from pot -> winner + confetti)
+    if (newlyWinningSeatElems.length > 0) {
+        haptic("notify", "success");
+        newlyWinningSeatElems.forEach((seatEl) => {
+            if (potPillEl) {
+                spawnFlyingChip(potPillEl, seatEl, 0);
+                spawnFlyingChip(potPillEl, seatEl, 110);
+                spawnFlyingChip(potPillEl, seatEl, 220);
+            }
+            spawnWinnerConfetti(seatEl);
+        });
+    }
+
+    // 5. Render My Hole Cards (animate when freshly dealt), Hand Rank & Stack
     const myCardsContainer = document.getElementById("my-cards");
+    const myCardsKey = Array.isArray(myHoleCards) ? myHoleCards.join(",") : "";
+    const freshHoleDeal = Boolean(myCardsKey && myCardsKey !== prevState.myCardsKey);
     myCardsContainer.innerHTML = "";
     if (Array.isArray(myHoleCards) && myHoleCards.length === 2) {
-        myHoleCards.forEach((c) => myCardsContainer.appendChild(buildPlayingCardEl(c)));
+        myHoleCards.forEach((c, idx) => {
+            const cardEl = buildPlayingCardEl(c);
+            if (freshHoleDeal) {
+                cardEl.classList.add("card-deal-in");
+                cardEl.style.animationDelay = `${idx * 90}ms`;
+            }
+            myCardsContainer.appendChild(cardEl);
+        });
+        if (freshHoleDeal) haptic("impact", "light");
     } else {
         myCardsContainer.innerHTML =
             '<div class="playing-card card-back"></div><div class="playing-card card-back"></div>';
@@ -467,10 +717,18 @@ function renderTableState(data) {
     const turnActions = document.getElementById("turn-actions");
     const lobbyActions = document.getElementById("lobby-actions");
     const va = data.viewer_actions;
+    const isMyTurn = Boolean(va && va.is_my_turn);
 
-    if (va && va.is_my_turn) {
+    if (isMyTurn) {
         turnActions.classList.remove("hidden");
         lobbyActions.classList.add("hidden");
+
+        if (!prevState.wasMyTurn) {
+            turnActions.classList.remove("dock-slide-up");
+            void turnActions.offsetWidth;
+            turnActions.classList.add("dock-slide-up");
+            haptic("impact", "medium");
+        }
 
         document.getElementById("btn-check").classList.toggle("hidden", !va.can_check);
         document.getElementById("btn-call").classList.toggle("hidden", !va.can_call);
@@ -479,17 +737,7 @@ function renderTableState(data) {
         }
         document.getElementById("btn-raise").classList.toggle("hidden", !va.can_raise);
 
-        const slider = document.getElementById("raise-slider");
-        const minR = Math.min(va.min_raise, va.max_raise);
-        const maxR = Math.max(va.min_raise, va.max_raise);
-        slider.min = minR;
-        slider.max = maxR;
-        slider.value = minR;
-        updateRaiseDisplay();
-
-        if (tg?.HapticFeedback) {
-            tg.HapticFeedback.impactOccurred("medium");
-        }
+        syncRaiseControls(va, data);
     } else {
         turnActions.classList.add("hidden");
         document.getElementById("raise-panel").classList.add("hidden");
@@ -511,6 +759,17 @@ function renderTableState(data) {
         document.getElementById("btn-stand").classList.toggle("hidden", !iAmSeated);
         document.getElementById("btn-rebuy").classList.toggle("hidden", !(iAmSeated && myChips === 0));
     }
+
+    // Commit animation diff snapshot
+    prevState = {
+        stage: data.stage,
+        pot: newPot,
+        communityCount: community.length,
+        myCardsKey,
+        winnersKey,
+        wasMyTurn: isMyTurn,
+        seats: nextSeatsMap,
+    };
 }
 
 function escapeHtml(str) {
@@ -535,38 +794,143 @@ function sendAction(move, amount = null) {
     ws.send(JSON.stringify({ action: "bet_action", move, amount }));
 }
 
-function toggleRaiseSlider() {
-    document.getElementById("raise-panel").classList.toggle("hidden");
-}
-
-function updateRaiseDisplay() {
-    const val = document.getElementById("raise-slider").value;
-    document.getElementById("raise-val").textContent = val;
-}
-
-function setRaisePreset(preset) {
-    if (!currentTable || !currentTable.viewer_actions) return;
+function getRaisePresetValues() {
+    if (!currentTable || !currentTable.viewer_actions) return null;
     const va = currentTable.viewer_actions;
+    const minR = Math.min(va.min_raise, va.max_raise);
+    const maxR = Math.max(va.min_raise, va.max_raise);
+    const pot = currentTable.pot || 0;
+    const highest = currentTable.highest_bet || currentTable.big_blind || 20;
+    const clamp = (v) => Math.min(maxR, Math.max(minR, Math.round(v)));
+    return {
+        min: minR,
+        "2x": clamp(highest * 2),
+        half_pot: clamp(highest + Math.floor(pot / 2)),
+        pot: clamp(highest + pot),
+        allin: maxR,
+        minR,
+        maxR,
+    };
+}
+
+function syncRaiseControls(va, data) {
     const slider = document.getElementById("raise-slider");
     const minR = Math.min(va.min_raise, va.max_raise);
     const maxR = Math.max(va.min_raise, va.max_raise);
+    const step = Math.max(1, data.small_blind || 10);
 
-    if (preset === "min") {
+    const prevMin = Number(slider.min);
+    const prevMax = Number(slider.max);
+    slider.min = minR;
+    slider.max = maxR;
+    slider.step = step;
+
+    if (prevMin !== minR || prevMax !== maxR || Number(slider.value) < minR || Number(slider.value) > maxR) {
         slider.value = minR;
-    } else if (preset === "half_pot") {
-        slider.value = Math.min(maxR, Math.max(minR, Math.floor((currentTable.pot || 0) / 2)));
-    } else if (preset === "pot") {
-        slider.value = Math.min(maxR, Math.max(minR, currentTable.pot || minR));
-    } else if (preset === "allin") {
-        slider.value = maxR;
     }
+
+    const minLbl = document.getElementById("raise-min-label");
+    const maxLbl = document.getElementById("raise-max-label");
+    if (minLbl) minLbl.textContent = `${minR} 🪙`;
+    if (maxLbl) maxLbl.textContent = `${maxR} 🪙`;
+
+    const presets = getRaisePresetValues();
+    if (presets) {
+        const setSub = (id, v) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = v;
+        };
+        setSub("preset-min-val", presets.min);
+        setSub("preset-2x-val", presets["2x"]);
+        setSub("preset-half-val", presets.half_pot);
+        setSub("preset-pot-val", presets.pot);
+        setSub("preset-allin-val", presets.allin);
+    }
+
+    updateRaiseDisplay();
+}
+
+function toggleRaiseSlider() {
+    const panel = document.getElementById("raise-panel");
+    const isOpening = panel.classList.contains("hidden");
+    panel.classList.toggle("hidden");
+    if (isOpening) {
+        haptic("select");
+        updateRaiseDisplay();
+    }
+}
+
+function closeRaisePanel() {
+    document.getElementById("raise-panel").classList.add("hidden");
+}
+
+function stepRaise(direction) {
+    const slider = document.getElementById("raise-slider");
+    const bb = currentTable?.big_blind || 20;
+    const minR = Number(slider.min);
+    const maxR = Number(slider.max);
+    const cur = Number(slider.value);
+    const next = Math.min(maxR, Math.max(minR, cur + direction * bb));
+    if (next !== cur) {
+        slider.value = next;
+        haptic("select");
+        updateRaiseDisplay();
+    }
+}
+
+function updateRaiseDisplay() {
+    const slider = document.getElementById("raise-slider");
+    if (!slider) return;
+    const val = Number(slider.value);
+    const minR = Number(slider.min);
+    const maxR = Number(slider.max);
+    const pct = maxR > minR ? ((val - minR) / (maxR - minR)) * 100 : 100;
+    slider.style.setProperty("--slider-pct", `${pct.toFixed(1)}%`);
+
+    document.getElementById("raise-val").textContent = val;
+
+    const bb = currentTable?.big_blind || 20;
+    const bbBadge = document.getElementById("raise-bb-badge");
+    if (bbBadge && bb > 0) {
+        const ratio = val / bb;
+        bbBadge.textContent = `${Number.isInteger(ratio) ? ratio : ratio.toFixed(1)} BB`;
+    }
+
+    const decBtn = document.getElementById("btn-raise-dec");
+    const incBtn = document.getElementById("btn-raise-inc");
+    if (decBtn) decBtn.disabled = val <= minR;
+    if (incBtn) incBtn.disabled = val >= maxR;
+
+    const isAllIn = val >= maxR;
+    const confirmBtn = document.getElementById("btn-raise-confirm");
+    if (confirmBtn) {
+        confirmBtn.textContent = isAllIn ? t("btnAllInConfirm", val) : t("btnRaiseConfirm", val);
+        confirmBtn.classList.toggle("is-allin", isAllIn);
+    }
+
+    const presets = getRaisePresetValues();
+    if (presets) {
+        document.querySelectorAll(".chip-btn[data-preset]").forEach((btn) => {
+            const key = btn.getAttribute("data-preset");
+            btn.classList.toggle("active", presets[key] === val);
+        });
+    }
+}
+
+function setRaisePreset(preset) {
+    const presets = getRaisePresetValues();
+    if (!presets || presets[preset] === undefined) return;
+    const slider = document.getElementById("raise-slider");
+    slider.value = presets[preset];
+    haptic("select");
     updateRaiseDisplay();
 }
 
 function sendRaise() {
     const val = parseInt(document.getElementById("raise-slider").value, 10);
+    haptic("impact", "medium");
     sendAction("raise", val);
-    document.getElementById("raise-panel").classList.add("hidden");
+    closeRaisePanel();
 }
 
 function sendToggleReady() {

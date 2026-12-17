@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Tavern • Texas Hold'em</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
     <div id="app">
@@ -35,10 +35,13 @@
                 <div class="table-felt">
                     <div class="felt-ring"></div>
                     <div class="felt-watermark" aria-hidden="true">♠ ♥ ♣ ♦</div>
+                    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+                    <div id="stage-banner" class="stage-banner hidden"></div>
+                    <div id="winner-banner" class="winner-banner hidden"></div>
 
                     <!-- Center: Pot, Community Cards & Live Action -->
                     <div class="board-center">
-                        <div class="pot-pill">
+                        <div id="pot-pill" class="pot-pill">
                             <span class="pot-coin">●</span>
                             <span id="pot-label" class="pot-label">Банк</span>
                             <strong id="pot-amount">0</strong>
@@ -77,19 +80,60 @@
                 </div>
             </div>
 
-            <!-- Raise Drawer -->
+            <!-- Pro Raise Sheet -->
             <div id="raise-panel" class="raise-drawer hidden">
-                <div class="raise-row">
-                    <input type="range" id="raise-slider" min="20" max="1000" step="10" oninput="updateRaiseDisplay()">
-                    <span class="raise-amount"><span id="raise-val">40</span> 🪙</span>
+                <div class="raise-header">
+                    <div class="raise-title-group">
+                        <span id="raise-title" class="raise-title">Рейз до</span>
+                        <span id="raise-bb-badge" class="raise-bb-badge">2 BB</span>
+                    </div>
+                    <button type="button" class="raise-close-btn" onclick="closeRaisePanel()" aria-label="Close">✕</button>
                 </div>
+
+                <div class="raise-stepper">
+                    <button type="button" id="btn-raise-dec" class="step-btn" onclick="stepRaise(-1)">−</button>
+                    <div class="raise-readout">
+                        <span id="raise-val" class="raise-val-num">40</span>
+                        <span class="raise-coin">🪙</span>
+                    </div>
+                    <button type="button" id="btn-raise-inc" class="step-btn" onclick="stepRaise(1)">+</button>
+                </div>
+
+                <div class="raise-slider-wrap">
+                    <input type="range" id="raise-slider" class="raise-slider" min="20" max="1000" step="10" oninput="updateRaiseDisplay()">
+                    <div class="raise-bounds">
+                        <span id="raise-min-label">20</span>
+                        <span id="raise-max-label">1000</span>
+                    </div>
+                </div>
+
                 <div class="raise-presets">
-                    <button class="chip-btn" onclick="setRaisePreset('min')">Min</button>
-                    <button class="chip-btn" onclick="setRaisePreset('half_pot')">½ Pot</button>
-                    <button class="chip-btn" onclick="setRaisePreset('pot')">Pot</button>
-                    <button class="chip-btn chip-allin" onclick="setRaisePreset('allin')">All-in</button>
+                    <button type="button" class="chip-btn" data-preset="min" onclick="setRaisePreset('min')">
+                        <span class="chip-label">Min</span>
+                        <span id="preset-min-val" class="chip-sub">40</span>
+                    </button>
+                    <button type="button" class="chip-btn" data-preset="2x" onclick="setRaisePreset('2x')">
+                        <span class="chip-label">2×</span>
+                        <span id="preset-2x-val" class="chip-sub">80</span>
+                    </button>
+                    <button type="button" class="chip-btn" data-preset="half_pot" onclick="setRaisePreset('half_pot')">
+                        <span class="chip-label">½ Pot</span>
+                        <span id="preset-half-val" class="chip-sub">60</span>
+                    </button>
+                    <button type="button" class="chip-btn" data-preset="pot" onclick="setRaisePreset('pot')">
+                        <span class="chip-label">Pot</span>
+                        <span id="preset-pot-val" class="chip-sub">120</span>
+                    </button>
+                    <button type="button" class="chip-btn chip-allin" data-preset="allin" onclick="setRaisePreset('allin')">
+                        <span class="chip-label">All-in</span>
+                        <span id="preset-allin-val" class="chip-sub">1000</span>
+                    </button>
                 </div>
-                <button id="btn-raise-confirm" class="btn btn-raise-confirm" onclick="sendRaise()">Подтвердить рейз</button>
+
+                <div class="raise-footer">
+                    <button type="button" id="btn-raise-cancel" class="btn btn-raise-cancel" onclick="closeRaisePanel()">Отмена</button>
+                    <button type="button" id="btn-raise-confirm" class="btn btn-raise-confirm" onclick="sendRaise()">Рейз 40 🪙</button>
+                </div>
             </div>
 
             <!-- Active Turn Controls -->
@@ -109,6 +153,6 @@
         </footer>
     </div>
 
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=5"></script>
 </body>
 </html>
