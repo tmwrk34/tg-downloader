@@ -311,7 +311,7 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
     """
     import yt_dlp
 
-    from utils.cookies import get_cookies_file
+    from utils.cookies import resolve_cookies_path
 
     tt_m = _TT_USER_RE.search(profile_url)
     handle = tt_m.group(1) if tt_m else profile_url.rstrip("/").split("@")[-1].split("?")[0]
@@ -323,9 +323,9 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
             "quiet": True,
             "no_warnings": True,
         }
-        cookies_path = get_cookies_file()
-        if cookies_path:
-            opts["cookiefile"] = cookies_path
+        cookies_path = resolve_cookies_path()
+        if cookies_path.is_file() and cookies_path.stat().st_size > 0:
+            opts["cookiefile"] = str(cookies_path)
         try:
             from yt_dlp.networking.impersonate import ImpersonateTarget
 
