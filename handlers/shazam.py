@@ -10,7 +10,7 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, Message
 
-from services.shazam import (
+from services.media.shazam import (
     format_shazam_track_html,
     identify_track_from_bytes,
     parse_timestamp_arg,

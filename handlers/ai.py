@@ -17,6 +17,7 @@ from filters.admin import is_chat_admin
 from handlers.ai_memory import memory_command_handler
 from handlers.ai_prompt import prompt_command_handler
 from handlers.ai_voice import voice_callback_handler, voice_command_handler
+from services.media.worker import set_message_reaction
 from services.munito import (
     AVAILABLE_MODELS,
     build_ai_keyboard,
@@ -28,7 +29,6 @@ from services.munito import (
     markdown_to_telegram_html,
     split_telegram_message,
 )
-from services.worker import set_message_reaction
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
 from utils.telegram_media import extract_message_media_multi

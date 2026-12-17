@@ -12,9 +12,9 @@ import time
 from dataclasses import replace
 from typing import Any
 
-from services.avatar_renderer import DEFAULT_AVATAR_ID
 from services.munito_ui import AIChatConfig, AIChatStats, AIChatTurn
-from services.tts import DEFAULT_TTS_VOICE
+from services.voice.avatar_renderer import DEFAULT_AVATAR_ID
+from services.voice.tts import DEFAULT_TTS_VOICE
 
 
 class AIChatStorageMixin:

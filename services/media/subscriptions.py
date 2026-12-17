@@ -18,7 +18,7 @@ from typing import Any
 
 import aiohttp
 
-from services.dl_extras import DownloaderExtrasService, MediaSubscription
+from services.media.dl_extras import DownloaderExtrasService, MediaSubscription
 
 logger = logging.getLogger(__name__)
 

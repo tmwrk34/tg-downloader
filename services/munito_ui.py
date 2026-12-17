@@ -13,9 +13,9 @@ from typing import Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from services.ai.schemas import AI_TOOLS as AI_TOOLS
-from services.avatar_renderer import DEFAULT_AVATAR_ID
 from services.prompt import DEFAULT_SYSTEM_PROMPT as DEFAULT_SYSTEM_PROMPT
-from services.tts import DEFAULT_TTS_VOICE
+from services.voice.avatar_renderer import DEFAULT_AVATAR_ID
+from services.voice.tts import DEFAULT_TTS_VOICE
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
 

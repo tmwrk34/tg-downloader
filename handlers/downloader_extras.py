@@ -29,8 +29,8 @@ from aiogram.types import (
 
 from downloader.platforms.youtube import YouTubeService, parse_time_range
 from filters.admin import is_chat_admin
-from services.dl_extras import ChatDownloaderSettings, get_media_action
-from services.worker import chat_action_heartbeat
+from services.media.dl_extras import ChatDownloaderSettings, get_media_action
+from services.media.worker import chat_action_heartbeat
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply, safe_reply_audio, safe_reply_video
 from utils.telegram_media import download_telegram_file_to_path

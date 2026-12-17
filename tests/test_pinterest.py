@@ -12,7 +12,7 @@ from downloader.platforms.pinterest import (
 )
 from downloader.platforms.registry import PlatformServiceRegistry
 from filters.patterns import MEDIA_PATTERNS, Platform
-from services.cache import get_canonical_cache_key, normalize_media_url
+from services.media.cache import get_canonical_cache_key, normalize_media_url
 
 
 def test_pinterest_pattern_matching():
@@ -95,7 +95,7 @@ def test_pinterest_url_normalization():
 @pytest.mark.asyncio
 async def test_pinterest_canonical_cache_key():
     with patch(
-        "services.cache.resolve_pinterest_url",
+        "services.media.cache.resolve_pinterest_url",
         return_value="https://www.pinterest.com/pin/1234567890/",
     ):
         key = await get_canonical_cache_key("https://pin.it/xyz123", platform="pinterest")

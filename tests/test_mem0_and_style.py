@@ -7,15 +7,15 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from services.mem0_memory import (
+from services.memory import EMBEDDING_DIM
+from services.memory.mem0 import (
     LocalMem0Service,
     _format_chat_scope,
     _format_user_scope,
     _LocalHybridEmbedder,
 )
-from services.memory import EMBEDDING_DIM
+from services.memory.style_profiler import StyleProfilerService, _parse_json_object
 from services.munito import AI_TOOLS, MunitoAIService
-from services.style_profiler import StyleProfilerService, _parse_json_object
 
 
 def test_ai_tools_include_web_search_and_fetch_url():
@@ -104,7 +104,7 @@ async def test_style_profiler_refresh_parses_llm_response():
         async def __aexit__(self, *args):
             return False
 
-    with patch("services.style_profiler.aiohttp.ClientSession", return_value=_MockSession()):
+    with patch("services.memory.style_profiler.aiohttp.ClientSession", return_value=_MockSession()):
         profile = await profiler.refresh_style_profile(
             -1001, ["Illya: четки на телефон", "Illya: масивные шары"]
         )
@@ -281,7 +281,7 @@ async def test_mem0_aclose_cancels_tasks_and_closes_qdrant():
     import asyncio
     from types import SimpleNamespace
 
-    from services.mem0_memory import LocalMem0Service
+    from services.memory.mem0 import LocalMem0Service
 
     closed = {"called": False}
 

@@ -1,11 +1,5 @@
 """Services package for tg-downloader."""
 
-from services.cache import (
-    CachedMedia,
-    MediaCache,
-    get_canonical_cache_key,
-    normalize_media_url,
-)
 from services.chatter import (
     ChatterConfig,
     ChatterService,
@@ -13,12 +7,18 @@ from services.chatter import (
     clean_and_tokenize,
 )
 from services.dice import DiceParser, get_secret_roll, store_secret_roll
-from services.quote_generator import QuoteGeneratorService
-from services.worker import (
+from services.media.cache import (
+    CachedMedia,
+    MediaCache,
+    get_canonical_cache_key,
+    normalize_media_url,
+)
+from services.media.worker import (
     MediaWorkerLimiter,
     chat_action_heartbeat,
     set_message_reaction,
 )
+from services.quotes.generator import QuoteGeneratorService
 
 __all__ = [
     "CachedMedia",

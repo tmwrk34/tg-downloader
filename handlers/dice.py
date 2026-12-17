@@ -263,7 +263,7 @@ async def inline_dice_handler(inline_query: InlineQuery) -> None:
 
     # 1. Inline URL lookup (`@bot https://...`) — instant delivery from MediaCache file_id
     if query.lower().startswith(("http://", "https://")):
-        from services.cache import get_canonical_cache_key
+        from services.media.cache import get_canonical_cache_key
 
         cache_key = await get_canonical_cache_key(query)
         cached = await bot.media_cache.get(cache_key) if cache_key else None

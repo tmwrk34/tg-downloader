@@ -15,7 +15,7 @@ from aiogram.types import (
 )
 
 from filters.admin import is_chat_admin
-from services.avatar_renderer import (
+from services.voice.avatar_renderer import (
     AVATARS,
     CIRCLE_SIZE,
     get_avatar_by_id,
@@ -23,7 +23,7 @@ from services.avatar_renderer import (
     get_avatar_preview_image,
     render_avatar_video_note,
 )
-from services.tts import (
+from services.voice.tts import (
     TTS_VOICES,
     get_voice_index,
     get_voice_preview_ogg,
@@ -372,7 +372,7 @@ async def avatar_callback_handler(callback: CallbackQuery) -> None:
 @voice_router.message(Command("circle", "кружечок", "кружок"))
 async def circle_command_handler(message: Message, command: CommandObject) -> None:
     """Render and send an animated 2.5D LivLiv video note (`/circle [emotion] <text>`)."""
-    from services.livliv_rig import VALID_EMOTIONS
+    from services.voice.livliv_rig import VALID_EMOTIONS
 
     raw_text = (command.args or "").strip()
     emotion: str | None = None

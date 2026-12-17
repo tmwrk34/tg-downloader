@@ -16,7 +16,7 @@ from handlers.ai_voice import (
     voice_command_handler,
 )
 from services.munito import AI_TOOLS, MunitoAIService
-from services.tts import DEFAULT_TTS_VOICE, TTS_VOICES, clean_tts_text
+from services.voice.tts import DEFAULT_TTS_VOICE, TTS_VOICES, clean_tts_text
 
 
 def _make_message(chat_id: int = -10077, user_id: int = 1, text: str = "/voice") -> Message:
@@ -171,8 +171,8 @@ async def test_send_voice_tool_uses_chat_default_voice(tmp_path: Path):
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_real_circle_render_with_ffmpeg():
-    from services.avatar_renderer import _render_circle_sync
-    from services.livliv_rig import detect_emotion_from_text
+    from services.voice.avatar_renderer import _render_circle_sync
+    from services.voice.livliv_rig import detect_emotion_from_text
 
     assert detect_emotion_from_text("Ахахах це супер круто!") == "smile"
     assert detect_emotion_from_text("Мене це вже бісить!!") == "angry"
@@ -216,7 +216,7 @@ async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
         avatar_command_handler,
         build_avatar_picker_keyboard,
     )
-    from services.avatar_renderer import AVATARS
+    from services.voice.avatar_renderer import AVATARS
 
     assert [b.text for b in build_avatar_picker_keyboard(-1, 0).inline_keyboard[0]] == [
         "✅ Прийняти",

@@ -209,7 +209,7 @@ async def maintenance_loop(
             # 2. YouTube / TikTok author subscriptions poll
             if bot_instance is not None and dl_extras is not None:
                 try:
-                    from services.subscriptions import poll_subscriptions_once
+                    from services.media.subscriptions import poll_subscriptions_once
 
                     await poll_subscriptions_once(bot_instance, dl_extras)
                 except Exception as exc:

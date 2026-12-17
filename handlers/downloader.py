@@ -28,8 +28,8 @@ from aiogram.types import (
 
 from downloader import DownloadedMedia, MediaMetadata, YouTubeService
 from filters.media import MediaUrlFilter
-from services.cache import CachedMedia, get_canonical_cache_key
-from services.worker import chat_action_heartbeat, set_message_reaction
+from services.media.cache import CachedMedia, get_canonical_cache_key
+from services.media.worker import chat_action_heartbeat, set_message_reaction
 from utils.proxy import bot_proxy as bot
 from utils.responses import (
     safe_reply,
@@ -393,7 +393,7 @@ async def send_downloaded_media(
             if isinstance(vid.file_id, str) and hasattr(sent_video, "edit_reply_markup"):
                 with contextlib.suppress(Exception):
                     from handlers.downloader_extras import build_media_action_keyboard
-                    from services.dl_extras import register_media_action
+                    from services.media.dl_extras import register_media_action
 
                     action_token = register_media_action(
                         file_id=vid.file_id,
@@ -422,7 +422,7 @@ async def _check_repeat_guard(message: Message, cache_key: str | None) -> None:
         prev = await dl_extras.find_previous_share(message.chat.id, cache_key)
         if prev is None:
             return
-        from services.dl_extras import format_time_ago_uk
+        from services.media.dl_extras import format_time_ago_uk
 
         ago = format_time_ago_uk(prev.created_at)
         await safe_reply(

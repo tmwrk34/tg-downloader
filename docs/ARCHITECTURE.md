@@ -6,7 +6,7 @@
 
 The system is designed around four core tenets:
 1. **Modularity & Single Responsibility**: Domain logic is decoupled into independent aiogram `Router` modules (`handlers/`), background services (`services/`), and extraction adapters (`downloader/`).
-2. **Zero-Waste Concurrency**: Asynchronous queues (`services.worker.MediaWorkerLimiter`) and singleflight locks prevent CPU and RAM starvation from media processing while keeping interactive bot commands instantaneous.
+2. **Zero-Waste Concurrency**: Asynchronous queues (`services.media.worker.MediaWorkerLimiter`) and singleflight locks prevent CPU and RAM starvation from media processing while keeping interactive bot commands instantaneous.
 3. **High-Speed Persistent Caching**: Frequent requests and reposts bypass heavyweight downstream APIs via persistent SQLite WAL caching (`data/media_cache.db`), delivering cached media within milliseconds.
 4. **Resilient Local File I/O**: Local Telegram Bot API server integration allows uploading files up to **2GB**, bypassing Telegram's default 50MB cloud threshold.
 
@@ -122,7 +122,7 @@ tg-downloader/
 
 ### 4.1. Media Download Pipeline
 1. **URL Interception**: `filters.MediaUrlFilter` scans incoming messages for URLs matching TikTok, Instagram, YouTube, or Pinterest regex patterns.
-2. **Canonical Cache Lookup**: `services.cache.get_canonical_cache_key()` strips tracking parameters (`?igsh=...`, `?si=...`) and resolves shortlinks (`vt.tiktok.com`, `pin.it`). If a match exists in `media_cache.db`, the bot calls `send_cached_media()` to send the existing Telegram `file_id` in under 200ms.
+2. **Canonical Cache Lookup**: `services.media.cache.get_canonical_cache_key()` strips tracking parameters (`?igsh=...`, `?si=...`) and resolves shortlinks (`vt.tiktok.com`, `pin.it`). If a match exists in `media_cache.db`, the bot calls `send_cached_media()` to send the existing Telegram `file_id` in under 200ms.
 3. **Queue & Concurrency Limiting**: If cache misses, the request enters `MediaWorkerLimiter`:
    - Reacts to the user message with `⏳` while queued.
    - Reacts with `⚡` and starts a periodic `ChatAction.UPLOAD_VIDEO` heartbeat once active.

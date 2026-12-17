@@ -28,11 +28,13 @@ from services.ai import (
     send_completion_request,
 )
 from services.db_base import SQLiteWALService, resolve_db_path
-from services.mem0_memory import LocalMem0Service
 from services.memory import (
+    ChatStyleProfile,
     HybridMemoryManager,
+    LocalMem0Service,
     MemoryEntry,
     MemoryStats,
+    StyleProfilerService,
     UserDossier,
     is_meaningful_message,
 )
@@ -64,7 +66,6 @@ from services.prompt import (
     save_system_prompt,
 )
 from services.sandbox_client import DEFAULT_PYTHON_SANDBOX_URL, PythonSandboxClient
-from services.style_profiler import ChatStyleProfile, StyleProfilerService
 from services.web_tools import DEFAULT_SEARXNG_URL, WebToolsService
 
 logger = logging.getLogger(__name__)

@@ -11,14 +11,14 @@ from aiogram.types import Chat, Message, User
 from PIL import Image
 
 from handlers.shazam import shazam_command_handler
-from services.munito import AI_TOOLS, MunitoAIService
-from services.shazam import (
+from services.media.shazam import (
     _parse_shazam_response,
     format_shazam_track_html,
     identify_track_from_bytes,
     parse_timestamp_arg,
     search_tracks_by_query,
 )
+from services.munito import AI_TOOLS, MunitoAIService
 from utils.telegram_media import _compute_video_chunk_plan, _stitch_frames_grid
 
 
@@ -72,9 +72,9 @@ async def test_identify_track_retries_middle_of_long_clip():
     )
 
     with (
-        patch("services.shazam.Shazam", return_value=fake_shazam),
+        patch("services.media.shazam.Shazam", return_value=fake_shazam),
         patch(
-            "services.shazam._slice_audio_clip_sync",
+            "services.media.shazam._slice_audio_clip_sync",
             side_effect=[(b"clip1", 30.0), (b"clip2", 30.0)],
         ),
     ):
@@ -180,7 +180,7 @@ async def test_search_tracks_by_query_and_shazam_command():
             }
         ]
     )
-    with patch("services.shazam.Shazam", return_value=fake_shazam):
+    with patch("services.media.shazam.Shazam", return_value=fake_shazam):
         res = await search_tracks_by_query("Kavinsky Nightcall", limit=3)
 
     assert res["matched"] is True

@@ -7,10 +7,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from services.avatar_renderer import DEFAULT_AVATAR_ID, render_avatar_video_note
 from services.dice import DiceParser
-from services.shazam import identify_track_from_bytes, search_tracks_by_query
-from services.tts import DEFAULT_TTS_VOICE, synthesize_voice_ogg
+from services.media.shazam import identify_track_from_bytes, search_tracks_by_query
+from services.voice.avatar_renderer import DEFAULT_AVATAR_ID, render_avatar_video_note
+from services.voice.tts import DEFAULT_TTS_VOICE, synthesize_voice_ogg
 
 
 async def execute_tool_calls(
@@ -430,7 +430,7 @@ async def execute_tool_calls(
                 )
 
         elif func_name == "manage_subscriptions":
-            from services.subscriptions import resolve_subscription_target
+            from services.media.subscriptions import resolve_subscription_target
             from utils.proxy import bot_proxy
 
             sub_action = str(args.get("action") or "list").strip().lower()

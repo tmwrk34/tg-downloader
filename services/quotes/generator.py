@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from services.wax_seal import (
+from services.quotes.wax_seal import (
     NOBLE_PAIRS,
     composite_seal_and_shadows,
     extract_noble_colors,
@@ -235,7 +235,7 @@ class QuoteGeneratorService:
         seed: int = 42,
         fallback_initial: str = "М",
     ) -> Image.Image:
-        """Delegate 3D wax seal rendering to `services.wax_seal`."""
+        """Delegate 3D wax seal rendering to `services.quotes.wax_seal`."""
         return render_3d_wax_seal(
             avatar_bytes=avatar_bytes,
             author_name=author_name,

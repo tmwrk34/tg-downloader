@@ -31,18 +31,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from services.livliv_rig import (
+from services.voice.livliv_rig import (
     VALID_EMOTIONS,
     LivLivRig,
     RigAnimator,
     detect_emotion_from_text,
     load_livliv_rig,
 )
-from services.tts import DEFAULT_TTS_VOICE, synthesize_speech_mp3
+from services.voice.tts import DEFAULT_TTS_VOICE, synthesize_speech_mp3
 
 logger = logging.getLogger(__name__)
 
-AVATARS_ROOT = Path(__file__).resolve().parent.parent / "assets" / "avatars"
+AVATARS_ROOT = Path(__file__).resolve().parent.parent.parent / "assets" / "avatars"
 LIVLIV_ROOT = AVATARS_ROOT / "livliv"
 DEFAULT_AVATAR_ID = "elio"
 CIRCLE_SIZE = 384

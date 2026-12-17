@@ -5,7 +5,7 @@ import io
 import pytest
 from PIL import Image
 
-from services.quote_generator import NOBLE_PAIRS, QuoteGeneratorService
+from services.quotes.generator import NOBLE_PAIRS, QuoteGeneratorService
 
 
 @pytest.fixture

@@ -23,7 +23,7 @@ cookies_router = Router(name="cookies")
 
 
 def _format_cookies_status() -> str:
-    from services.dl_extras import format_time_ago_uk
+    from services.media.dl_extras import format_time_ago_uk
     from utils.cookies import get_cookies_stats
 
     stats = get_cookies_stats()

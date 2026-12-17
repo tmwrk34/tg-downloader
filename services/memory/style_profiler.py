@@ -28,7 +28,7 @@ from typing import Any
 
 import aiohttp
 
-from services.memory import is_meaningful_message
+from services.memory.models import is_meaningful_message
 
 logger = logging.getLogger(__name__)
 

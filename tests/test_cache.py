@@ -6,7 +6,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Chat, Message, User, Video
 
 from downloader.models import DownloadedMedia
-from services.cache import (
+from services.media.cache import (
     CachedMedia,
     MediaCache,
     get_canonical_cache_key,
@@ -80,7 +80,7 @@ async def test_get_canonical_cache_key_tiktok_resolution():
     shortlink = "https://vt.tiktok.com/ZSabcdef/"
     resolved = "https://www.tiktok.com/@user/video/7412345678901234567?_t=8"
 
-    with patch("services.cache.resolve_tiktok_url", return_value=resolved):
+    with patch("services.media.cache.resolve_tiktok_url", return_value=resolved):
         key = await get_canonical_cache_key(shortlink, platform="tiktok")
         assert key == "tiktok:video:7412345678901234567"
 

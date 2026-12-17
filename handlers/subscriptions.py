@@ -9,7 +9,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 from filters.admin import is_chat_admin
-from services.subscriptions import resolve_subscription_target
+from services.media.subscriptions import resolve_subscription_target
 from utils.proxy import bot_proxy as bot
 from utils.responses import safe_reply
 

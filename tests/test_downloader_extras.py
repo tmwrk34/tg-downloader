@@ -11,8 +11,8 @@ from downloader import MediaDownloaderCore, PlatformServiceRegistry
 from downloader.platforms.youtube import YouTubeService, parse_time_range, vtt_to_srt_and_text
 from filters.patterns import MEDIA_PATTERNS, Platform
 from handlers.dice import inline_dice_handler
-from services.cache import CachedMedia
-from services.dl_extras import DownloaderExtrasService, format_time_ago_uk
+from services.media.cache import CachedMedia
+from services.media.dl_extras import DownloaderExtrasService, format_time_ago_uk
 
 
 @pytest.mark.parametrize(
@@ -139,7 +139,10 @@ async def test_inline_cached_url_delivery():
         offset="",
     )
     with (
-        patch("services.cache.get_canonical_cache_key", new=AsyncMock(return_value="tiktok:12345")),
+        patch(
+            "services.media.cache.get_canonical_cache_key",
+            new=AsyncMock(return_value="tiktok:12345"),
+        ),
         patch("handlers.dice.bot.media_cache.get", new=AsyncMock(return_value=cached)),
         patch.object(InlineQuery, "answer", new=AsyncMock()) as mock_answer,
     ):

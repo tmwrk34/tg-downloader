@@ -7,7 +7,7 @@ from aiogram.enums import ChatAction
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, Message
 
-from services.quote_generator import QuoteGeneratorService
+from services.quotes.generator import QuoteGeneratorService
 from utils.responses import safe_reply
 from utils.telegram_media import download_telegram_file_id
 

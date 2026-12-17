@@ -21,7 +21,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from services.memory import EMBEDDING_DIM, HybridEmbedder
+from services.memory.embedder import HybridEmbedder
+from services.memory.models import EMBEDDING_DIM
 
 logger = logging.getLogger(__name__)
 

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from services.cache import MediaCache
-from services.mem0_memory import LocalMem0Service
+from services.media.cache import MediaCache
+from services.memory.mem0 import LocalMem0Service
 from utils.maintenance import cleanup_bot_api_media, run_maintenance_cycle
 
 

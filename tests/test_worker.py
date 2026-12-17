@@ -10,8 +10,8 @@ from aiogram.types import Chat, Message, User
 
 from downloader.core import MediaDownloaderCore
 from downloader.platforms.tiktok import _shortlink_cache, resolve_tiktok_url
-from services.cache import MediaCache
-from services.worker import (
+from services.media.cache import MediaCache
+from services.media.worker import (
     MediaWorkerLimiter,
     chat_action_heartbeat,
     set_message_reaction,
