@@ -299,3 +299,26 @@ def test_mines_engine_reveal_cashout_and_boom():
     assert ok_b is True and res_b == "boom"
     assert sess_boom.status == "exploded"
     assert sess_boom.payout == 0
+
+
+@pytest.mark.asyncio
+async def test_economy_escrow_recovers_chips_after_restart(tmp_path: Path):
+    db_file = str(tmp_path / "escrow_recovery.db")
+    eco1 = CasinoEconomyService(db_path=db_file, starting_credits=1000)
+    try:
+        taken, rem = await eco1.withdraw_for_table(
+            42, 1000, "Illya", chat_id=-100, escrow_key="poker:-100:main"
+        )
+        assert taken == 1000
+        assert rem == 0
+    finally:
+        # Simulate sudden container restart without stand_up / deposit
+        eco1.close()
+
+    # Reopen economy on startup -> escrowed 1000 must be automatically refunded!
+    eco2 = CasinoEconomyService(db_path=db_file, starting_credits=1000)
+    try:
+        prof = await eco2.get_or_create_profile(42, "Illya", chat_id=-100)
+        assert prof.balance == 1000
+    finally:
+        eco2.close()

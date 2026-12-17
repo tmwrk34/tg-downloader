@@ -369,7 +369,12 @@ class GamesWebServer:
             return web.json_response({"error": "Некорректная сумма ставки."}, status=400)
 
         taken, rem = await self.economy.withdraw_for_table(
-            validated.user_id, bet, validated.first_name, validated.username, chat_id=chat_id
+            validated.user_id,
+            bet,
+            validated.first_name,
+            validated.username,
+            chat_id=chat_id,
+            escrow_key=f"bj:{validated.user_id}",
         )
         if taken < bet:
             if taken > 0:
@@ -381,6 +386,7 @@ class GamesWebServer:
                     validated.username,
                     chat_id=chat_id,
                     played_hand=False,
+                    escrow_key=f"bj:{validated.user_id}",
                 )
             return web.json_response(
                 {"error": f"Недостаточно кредитов (баланс: {rem + taken} 🪙)."}, status=400
@@ -398,6 +404,7 @@ class GamesWebServer:
                 username=validated.username,
                 chat_id=chat_id,
                 played_hand=True,
+                escrow_key=f"bj:{validated.user_id}",
             )
         else:
             self._blackjack_sessions[validated.user_id] = sess
@@ -439,6 +446,7 @@ class GamesWebServer:
                 validated.first_name,
                 validated.username,
                 chat_id=sess.chat_id,
+                escrow_key=f"bj:{validated.user_id}",
             )
             if taken < extra:
                 if taken > 0:
@@ -469,6 +477,7 @@ class GamesWebServer:
                 username=validated.username,
                 chat_id=sess.chat_id,
                 played_hand=True,
+                escrow_key=f"bj:{validated.user_id}",
             )
 
         return web.json_response(sess.to_view_dict(balance=cur_bal))
@@ -524,7 +533,12 @@ class GamesWebServer:
             )
 
         taken, rem = await self.economy.withdraw_for_table(
-            validated.user_id, bet, validated.first_name, validated.username, chat_id=chat_id
+            validated.user_id,
+            bet,
+            validated.first_name,
+            validated.username,
+            chat_id=chat_id,
+            escrow_key=f"mines:{validated.user_id}",
         )
         if taken < bet:
             if taken > 0:
@@ -536,6 +550,7 @@ class GamesWebServer:
                     validated.username,
                     chat_id=chat_id,
                     played_hand=False,
+                    escrow_key=f"mines:{validated.user_id}",
                 )
             return web.json_response(
                 {"error": f"Недостаточно кредитов (баланс: {rem + taken} 🪙)."}, status=400
@@ -582,6 +597,7 @@ class GamesWebServer:
                 username=validated.username,
                 chat_id=sess.chat_id,
                 played_hand=True,
+                escrow_key=f"mines:{validated.user_id}",
             )
         return web.json_response(sess.to_view_dict(balance=cur_bal))
 
@@ -607,6 +623,7 @@ class GamesWebServer:
             username=validated.username,
             chat_id=sess.chat_id,
             played_hand=True,
+            escrow_key=f"mines:{validated.user_id}",
         )
         return web.json_response(sess.to_view_dict(balance=new_bal))
 
@@ -659,6 +676,7 @@ class GamesWebServer:
                 username=p.username,
                 chat_id=chat_id,
                 played_hand=(p.chips != buyin),
+                escrow_key=f"poker:{room_id}",
             )
         return games_manager.reset_poker_table(chat_id)
 
@@ -675,12 +693,14 @@ class GamesWebServer:
         if table.get_player(user_id) is not None:
             return False, "Вы уже сидите за этим столом!"
 
+        escrow_key = f"poker:{room_id}"
         withdrawn, _remaining = await self.economy.withdraw_for_table(
             user_id=user_id,
             max_amount=table.config.starting_chips,
             display_name=display_name,
             username=username,
             chat_id=chat_id,
+            escrow_key=escrow_key,
         )
         if withdrawn < table.config.big_blind:
             if withdrawn > 0:
@@ -692,6 +712,7 @@ class GamesWebServer:
                     username=username,
                     chat_id=chat_id,
                     played_hand=False,
+                    escrow_key=escrow_key,
                 )
             return (
                 False,
@@ -715,6 +736,7 @@ class GamesWebServer:
                 username=username,
                 chat_id=chat_id,
                 played_hand=False,
+                escrow_key=escrow_key,
             )
             return False, msg
 
@@ -820,6 +842,31 @@ class GamesWebServer:
                     del self._table_connections[room_id]
             self._ws_user_map.pop(ws, None)
 
+            # If player leaves/refreshes while table is idle (no hand in progress),
+            # automatically stand up and return their stack to the shared wallet!
+            still_connected = any(
+                self._ws_user_map.get(c) == user_id
+                for c in self._table_connections.get(room_id, set())
+            )
+            if not still_connected and table.stage.value in ("waiting", "ended"):
+                p = table.get_player(user_id)
+                if p is not None:
+                    chips_before = p.chips
+                    ok_stand, _ = table.stand_up(user_id=user_id)
+                    if ok_stand:
+                        buyin = self._table_buyins.pop((room_id, user_id), chips_before)
+                        await self.economy.deposit_from_table(
+                            user_id=user_id,
+                            chips_returned=chips_before,
+                            session_buyin=buyin,
+                            display_name=display_name,
+                            username=username,
+                            chat_id=chat_id,
+                            played_hand=(chips_before != buyin),
+                            escrow_key=f"poker:{room_id}",
+                        )
+                        await self._broadcast_table_state(table)
+
         return ws
 
     async def _process_ws_command(
@@ -857,6 +904,7 @@ class GamesWebServer:
                     username=username,
                     chat_id=chat_id,
                     played_hand=(chips_before != buyin),
+                    escrow_key=f"poker:{room_id}",
                 )
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
@@ -889,6 +937,7 @@ class GamesWebServer:
                     display_name=display_name,
                     username=username,
                     chat_id=chat_id,
+                    escrow_key=f"poker:{room_id}",
                 )
                 ok, msg = table.rebuy(user_id=user_id, amount=withdrawn)
                 if ok:
@@ -904,6 +953,7 @@ class GamesWebServer:
                         username=username,
                         chat_id=chat_id,
                         played_hand=False,
+                        escrow_key=f"poker:{room_id}",
                     )
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
@@ -1207,6 +1257,57 @@ class GamesWebServer:
         logger.info("Tavern Games WebApp Server running on http://%s:%d", self.host, self.port)
 
     async def stop(self) -> None:
+        # Refund all in-memory Poker stacks, Blackjack bets, and Mines bets before shutdown/deploy
+        for room_id, room_meta in list(games_manager._rooms.items()):
+            for p in list(room_meta.table.get_occupied_seats()):
+                buyin = self._table_buyins.pop((room_id, p.user_id), p.chips)
+                try:
+                    await self.economy.deposit_from_table(
+                        user_id=p.user_id,
+                        chips_returned=p.chips,
+                        session_buyin=buyin,
+                        display_name=p.display_name,
+                        username=p.username,
+                        chat_id=room_meta.chat_id,
+                        played_hand=(p.chips != buyin),
+                        escrow_key=f"poker:{room_id}",
+                    )
+                except Exception:
+                    pass
+            room_meta.table.reset_table()
+
+        for uid, bj in list(self._blackjack_sessions.items()):
+            if not bj.is_finished:
+                try:
+                    await self.economy.deposit_from_table(
+                        uid,
+                        bj.bet,
+                        bj.bet,
+                        display_name="",
+                        chat_id=bj.chat_id,
+                        played_hand=False,
+                        escrow_key=f"bj:{uid}",
+                    )
+                except Exception:
+                    pass
+        self._blackjack_sessions.clear()
+
+        for uid, ms in list(self._mines_sessions.items()):
+            if not ms.is_finished:
+                try:
+                    await self.economy.deposit_from_table(
+                        uid,
+                        ms.bet,
+                        ms.bet,
+                        display_name="",
+                        chat_id=ms.chat_id,
+                        played_hand=False,
+                        escrow_key=f"mines:{uid}",
+                    )
+                except Exception:
+                    pass
+        self._mines_sessions.clear()
+
         for conns in list(self._table_connections.values()):
             for ws in list(conns):
                 await ws.close()

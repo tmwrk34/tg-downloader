@@ -142,8 +142,35 @@ class CasinoEconomyService(SQLiteWALService):
 
                 CREATE INDEX IF NOT EXISTS idx_casino_wallets_rank
                     ON casino_wallets(net_profit DESC, balance DESC);
+
+                CREATE TABLE IF NOT EXISTS casino_table_escrow (
+                    scope_key TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    amount INTEGER NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (scope_key, user_id)
+                );
                 """
             )
+            # Recover any escrowed chips left over from a previous container run/deploy
+            leftover = self._conn.execute(
+                "SELECT user_id, SUM(amount) FROM casino_table_escrow GROUP BY user_id"
+            ).fetchall()
+            if leftover:
+                ts = time.time()
+                for uid, refund_amt in leftover:
+                    if refund_amt and refund_amt > 0:
+                        self._conn.execute(
+                            """
+                            UPDATE casino_wallets
+                            SET balance = balance + ?,
+                                best_balance = MAX(best_balance, balance + ?),
+                                updated_at = ?
+                            WHERE user_id = ?
+                            """,
+                            (int(refund_amt), int(refund_amt), ts, int(uid)),
+                        )
+                self._conn.execute("DELETE FROM casino_table_escrow")
             self._conn.commit()
 
     def _sync_ensure_wallet(
@@ -271,8 +298,10 @@ class CasinoEconomyService(SQLiteWALService):
         display_name: str,
         username: str | None = None,
         chat_id: int | None = None,
+        escrow_key: str | None = None,
     ) -> tuple[int, int]:
-        """Withdraw up to `max_amount` from the user's wallet for a Poker table buy-in/rebuy.
+        """Withdraw up to `max_amount` from the user's wallet for a Poker/Blackjack/Mines buy-in.
+        Optionally records `escrow_key` in SQLite so a crash or deploy auto-refunds the chips.
         Returns `(withdrawn_amount, remaining_wallet_balance)`.
         """
         profile = self._sync_ensure_wallet(user_id, display_name, username, chat_id)
@@ -288,10 +317,22 @@ class CasinoEconomyService(SQLiteWALService):
             take = min(cur_balance, max_amount)
             new_balance = cur_balance - take
             if take > 0:
+                ts = time.time()
                 self._conn.execute(
                     "UPDATE casino_wallets SET balance = ?, updated_at = ? WHERE user_id = ?",
-                    (new_balance, time.time(), user_id),
+                    (new_balance, ts, user_id),
                 )
+                if escrow_key:
+                    self._conn.execute(
+                        """
+                        INSERT INTO casino_table_escrow (scope_key, user_id, amount, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(scope_key, user_id) DO UPDATE SET
+                            amount = amount + excluded.amount,
+                            updated_at = excluded.updated_at
+                        """,
+                        (escrow_key, user_id, take, ts),
+                    )
                 self._conn.commit()
             return take, new_balance
 
@@ -302,9 +343,16 @@ class CasinoEconomyService(SQLiteWALService):
         display_name: str,
         username: str | None = None,
         chat_id: int | None = None,
+        escrow_key: str | None = None,
     ) -> tuple[int, int]:
         return await asyncio.to_thread(
-            self._sync_withdraw_for_table, user_id, max_amount, display_name, username, chat_id
+            self._sync_withdraw_for_table,
+            user_id,
+            max_amount,
+            display_name,
+            username,
+            chat_id,
+            escrow_key,
         )
 
     def _sync_deposit_from_table(
@@ -316,8 +364,9 @@ class CasinoEconomyService(SQLiteWALService):
         username: str | None = None,
         chat_id: int | None = None,
         played_hand: bool = True,
+        escrow_key: str | None = None,
     ) -> int:
-        """Return remaining poker table chips to wallet and record session profit/loss."""
+        """Return remaining table chips to wallet, clear escrow, and record session profit/loss."""
         self._sync_ensure_wallet(user_id, display_name, username, chat_id)
         safe_returned = max(0, int(chips_returned))
         safe_buyin = max(0, int(session_buyin))
@@ -359,6 +408,11 @@ class CasinoEconomyService(SQLiteWALService):
                     user_id,
                 ),
             )
+            if escrow_key:
+                self._conn.execute(
+                    "DELETE FROM casino_table_escrow WHERE scope_key = ? AND user_id = ?",
+                    (escrow_key, user_id),
+                )
             self._conn.commit()
             return new_bal
 
@@ -371,6 +425,7 @@ class CasinoEconomyService(SQLiteWALService):
         username: str | None = None,
         chat_id: int | None = None,
         played_hand: bool = True,
+        escrow_key: str | None = None,
     ) -> int:
         return await asyncio.to_thread(
             self._sync_deposit_from_table,
@@ -381,6 +436,7 @@ class CasinoEconomyService(SQLiteWALService):
             username,
             chat_id,
             played_hand,
+            escrow_key,
         )
 
     def _sync_settle_game(
