@@ -39,18 +39,18 @@ def test_voice_picker_keyboard_navigation_buttons():
     # First voice: no Back, has Accept + Next
     kb0 = build_voice_picker_keyboard(-100, 0)
     labels0 = [btn.text for btn in kb0.inline_keyboard[0]]
-    assert labels0 == ["✅ Прийняти", "Далі ➡️"]
+    assert labels0 == ["✅ Принять", "Далее ➡️"]
 
     # Middle voice: Back + Accept + Next
     kb1 = build_voice_picker_keyboard(-100, 1)
     labels1 = [btn.text for btn in kb1.inline_keyboard[0]]
-    assert labels1 == ["⬅️ Назад", "✅ Прийняти", "Далі ➡️"]
+    assert labels1 == ["⬅️ Назад", "✅ Принять", "Далее ➡️"]
 
     # Last voice: Back + Accept, no Next
     last_idx = len(TTS_VOICES) - 1
     kb_last = build_voice_picker_keyboard(-100, last_idx)
     labels_last = [btn.text for btn in kb_last.inline_keyboard[0]]
-    assert labels_last == ["⬅️ Назад", "✅ Прийняти"]
+    assert labels_last == ["⬅️ Назад", "✅ Принять"]
 
 
 @pytest.mark.asyncio
@@ -72,7 +72,7 @@ async def test_voice_picker_flow_nav_and_accept(tmp_path: Path):
         await voice_command_handler(msg, CommandObject(prefix="/", command="voice", args=""))
         mock_ans_voice.assert_awaited_once()
         kb = mock_ans_voice.call_args.kwargs["reply_markup"]
-        assert [b.text for b in kb.inline_keyboard[0]] == ["✅ Прийняти", "Далі ➡️"]
+        assert [b.text for b in kb.inline_keyboard[0]] == ["✅ Принять", "Далее ➡️"]
 
     # 2. Clicking "Next" (idx=1) sends next preview with Back button and deletes old preview
     cb_next = CallbackQuery(
@@ -96,7 +96,7 @@ async def test_voice_picker_flow_nav_and_accept(tmp_path: Path):
         await voice_callback_handler(cb_next)
         mock_ans_voice.assert_awaited_once()
         kb = mock_ans_voice.call_args.kwargs["reply_markup"]
-        assert [b.text for b in kb.inline_keyboard[0]] == ["⬅️ Назад", "✅ Прийняти", "Далі ➡️"]
+        assert [b.text for b in kb.inline_keyboard[0]] == ["⬅️ Назад", "✅ Принять", "Далее ➡️"]
         mock_delete.assert_awaited_once()
 
     # 3. Clicking "Accept" (idx=1) saves tts_voice in DB, deletes preview voice, confirms
@@ -219,12 +219,12 @@ async def test_avatar_picker_and_send_video_note_tool(tmp_path: Path):
     from services.voice.avatar_renderer import AVATARS
 
     assert [b.text for b in build_avatar_picker_keyboard(-1, 0).inline_keyboard[0]] == [
-        "✅ Прийняти",
-        "Далі ➡️",
+        "✅ Принять",
+        "Далее ➡️",
     ]
     assert [b.text for b in build_avatar_picker_keyboard(-1, 1).inline_keyboard[0]] == [
         "⬅️ Назад",
-        "✅ Прийняти",
+        "✅ Принять",
     ]
 
     # Verify /avatar picker & accept persistence

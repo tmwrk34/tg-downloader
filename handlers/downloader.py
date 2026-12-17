@@ -606,11 +606,11 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
                         ],
                         [
                             InlineKeyboardButton(
-                                text="📝 Субтитри (.srt)",
+                                text="📝 Субтитры (.srt)",
                                 callback_data=f"yt:subs:{video_id}",
                             ),
                             InlineKeyboardButton(
-                                text="🧠 Переказ (AI)",
+                                text="🧠 Пересказ (AI)",
                                 callback_data=f"yt:sum:{video_id}",
                             ),
                         ],

@@ -46,7 +46,7 @@ def build_media_action_keyboard(token: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="🎵 Звук", callback_data=f"mact:audio:{token}"),
-                InlineKeyboardButton(text="🗜 Стиснути", callback_data=f"mact:compress:{token}"),
+                InlineKeyboardButton(text="🗜 Сжать", callback_data=f"mact:compress:{token}"),
                 InlineKeyboardButton(text="🔁 GIF", callback_data=f"mact:gif:{token}"),
                 InlineKeyboardButton(text="📝 Текст", callback_data=f"mact:text:{token}"),
             ]
@@ -75,7 +75,7 @@ def _build_dl_settings_keyboard(chat_id: int, cfg: ChatDownloaderSettings) -> In
             ],
             [
                 InlineKeyboardButton(
-                    text=f"🔁 Захист від повторів: {'ON' if cfg.repeat_guard else 'OFF'}",
+                    text=f"🔁 Защита от повторов: {'ON' if cfg.repeat_guard else 'OFF'}",
                     callback_data=f"dlcfg:repeat:{chat_id}",
                 )
             ],

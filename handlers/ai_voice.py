@@ -52,14 +52,14 @@ def build_voice_picker_keyboard(chat_id: int, idx: int) -> InlineKeyboardMarkup:
         )
     nav_row.append(
         InlineKeyboardButton(
-            text="✅ Прийняти",
+            text="✅ Принять",
             callback_data=f"voice:accept:{chat_id}:{clamped}",
         )
     )
     if clamped < total - 1:
         nav_row.append(
             InlineKeyboardButton(
-                text="Далі ➡️",
+                text="Далее ➡️",
                 callback_data=f"voice:nav:{chat_id}:{clamped + 1}",
             )
         )
@@ -69,7 +69,7 @@ def build_voice_picker_keyboard(chat_id: int, idx: int) -> InlineKeyboardMarkup:
             nav_row,
             [
                 InlineKeyboardButton(
-                    text="✖️ Скасувати",
+                    text="✖️ Отмена",
                     callback_data=f"voice:cancel:{chat_id}",
                 )
             ],
@@ -234,14 +234,14 @@ def build_avatar_picker_keyboard(chat_id: int, idx: int) -> InlineKeyboardMarkup
         )
     nav_row.append(
         InlineKeyboardButton(
-            text="✅ Прийняти",
+            text="✅ Принять",
             callback_data=f"avatar:accept:{chat_id}:{clamped}",
         )
     )
     if clamped < total - 1:
         nav_row.append(
             InlineKeyboardButton(
-                text="Далі ➡️",
+                text="Далее ➡️",
                 callback_data=f"avatar:nav:{chat_id}:{clamped + 1}",
             )
         )
@@ -250,7 +250,7 @@ def build_avatar_picker_keyboard(chat_id: int, idx: int) -> InlineKeyboardMarkup
             nav_row,
             [
                 InlineKeyboardButton(
-                    text="✖️ Скасувати",
+                    text="✖️ Отмена",
                     callback_data=f"avatar:cancel:{chat_id}",
                 )
             ],
