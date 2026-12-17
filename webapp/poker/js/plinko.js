@@ -1,7 +1,7 @@
 // Plinko Pyramid (12-Row) 60 FPS Canvas Physics Client Module (v12)
 
-import { haptic } from "./fx.js?v=12";
-import { t } from "./i18n.js?v=12";
+import { haptic } from "./fx.js?v=13";
+import { t } from "./i18n.js?v=13";
 
 const PLINKO_ROWS = 12;
 const MULTIPLIERS = {

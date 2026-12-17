@@ -1,7 +1,7 @@
 // Crash (Tavern Rocket) 60 FPS Canvas Client Module (v12)
 
-import { haptic } from "./fx.js?v=12";
-import { t } from "./i18n.js?v=12";
+import { haptic } from "./fx.js?v=13";
+import { t } from "./i18n.js?v=13";
 
 let deps = {
     getInitData: () => "",
@@ -22,6 +22,8 @@ let currentMult = 1.0;
 let finalCrashPoint = null;
 let animId = null;
 let tickInterval = null;
+let cashoutInFlight = false;
+let lastReadoutUpdateMs = 0;
 let particles = [];
 let shockwave = 0;
 
@@ -85,6 +87,8 @@ export async function startCrashFlight() {
     }
 
     stopCrashLoops();
+    cashoutInFlight = false;
+    lastReadoutUpdateMs = 0;
     particles = [];
     shockwave = 0;
     finalCrashPoint = null;
@@ -131,7 +135,7 @@ export async function startCrashFlight() {
 }
 
 async function pollCrashTick() {
-    if (flightState !== "flying") return;
+    if (flightState !== "flying" || cashoutInFlight) return;
     try {
         const resp = await fetch("/api/crash/tick", {
             method: "POST",
@@ -160,8 +164,16 @@ async function pollCrashTick() {
 }
 
 export async function cashoutCrash() {
-    if (flightState !== "flying") return;
+    if (flightState !== "flying" || cashoutInFlight) return;
+    cashoutInFlight = true;
     const requested = currentMult;
+    // Immediately stop polling ticks so they cannot race with the user's cashout
+    if (tickInterval) {
+        clearInterval(tickInterval);
+        tickInterval = null;
+    }
+    const cashBtn = document.getElementById("crash-cashout-btn");
+    if (cashBtn) cashBtn.disabled = true;
     haptic("impact", "heavy");
 
     try {
@@ -175,6 +187,8 @@ export async function cashoutCrash() {
         });
         const data = await resp.json();
         if (!resp.ok) {
+            cashoutInFlight = false;
+            if (cashBtn) cashBtn.disabled = false;
             deps.showNotice(data.error || t("error"), false);
             return;
         }
@@ -188,6 +202,8 @@ export async function cashoutCrash() {
             triggerCrashExplosion(data.crash_point || currentMult, data.balance);
         }
     } catch (_) {
+        cashoutInFlight = false;
+        if (cashBtn) cashBtn.disabled = false;
         deps.showNotice(t("error"), false);
     }
 }
@@ -288,16 +304,20 @@ function startCrashAnimLoop() {
     animId = requestAnimationFrame(step);
 }
 
-function updateLiveReadout() {
+function updateLiveReadout(force = false) {
+    const now = performance.now();
+    if (!force && now - lastReadoutUpdateMs < 90) return;
+    lastReadoutUpdateMs = now;
+
     const multEl = document.getElementById("crash-mult-readout");
-    const cashBtn = document.getElementById("crash-cashout-btn");
+    const cashValEl = document.getElementById("crash-cashout-val");
     if (multEl) {
         multEl.textContent = `${currentMult.toFixed(2)}×`;
         multEl.className = `crash-mult-readout ${flightState} ${currentMult >= 5 ? "mega" : currentMult >= 2 ? "hot" : ""}`;
     }
-    if (cashBtn && flightState === "flying") {
+    if (cashValEl && flightState === "flying") {
         const pot = Math.round(crashBet * currentMult);
-        cashBtn.textContent = t("crashCashoutBtn", pot, currentMult);
+        cashValEl.textContent = t("crashCashoutBtn", pot, currentMult);
     }
 }
 
@@ -442,6 +462,8 @@ export function renderCrashUI() {
     const flying = flightState === "flying";
     if (setupBar) setupBar.classList.toggle("hidden", flying);
     if (flyBar) flyBar.classList.toggle("hidden", !flying);
+    const cashBtn = document.getElementById("crash-cashout-btn");
+    if (cashBtn) cashBtn.disabled = !flying || cashoutInFlight;
     if (launchBtn) {
         launchBtn.textContent = `🚀 ${t("crashLaunchBtn", crashBet)}`;
     }
@@ -456,6 +478,6 @@ export function renderCrashUI() {
             subEl.textContent = t("crashStatusIdle");
         }
     }
-    updateLiveReadout();
+    updateLiveReadout(true);
     renderCrashHistory();
 }

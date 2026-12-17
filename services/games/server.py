@@ -35,7 +35,7 @@ from services.games.roulette import (
 logger = logging.getLogger(__name__)
 
 STATIC_WEBAPP_DIR = Path(__file__).resolve().parent.parent.parent / "webapp"
-WEBAPP_ASSET_VERSION = "12"
+WEBAPP_ASSET_VERSION = "13"
 
 
 class GamesWebServer:

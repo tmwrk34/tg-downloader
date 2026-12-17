@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Tavern Casino • Poker & Roulette</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=12">
+    <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
     <div id="app">
@@ -611,7 +611,7 @@
 
             <footer class="dock crash-dock">
                 <div id="crash-fly-controls" class="hidden">
-                    <button id="crash-cashout-btn" type="button" class="btn btn-deal rl-spin-btn mines-cashout-btn" onclick="crashCashout()">💰 Забрать</button>
+                    <button id="crash-cashout-btn" type="button" class="btn btn-deal rl-spin-btn mines-cashout-btn" onpointerdown="crashCashout()" onclick="crashCashout()"><span id="crash-cashout-val">💰 Забрать</span></button>
                 </div>
 
                 <div id="crash-setup-controls" class="mines-setup">
@@ -682,6 +682,6 @@
         </section>
     </div>
 
-    <script type="module" src="app.js?v=12"></script>
+    <script type="module" src="app.js?v=13"></script>
 </body>
 </html>
