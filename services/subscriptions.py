@@ -24,7 +24,14 @@ logger = logging.getLogger(__name__)
 
 _YT_CHANNEL_ID_RE = re.compile(r"UC[a-zA-Z0-9_-]{22}")
 _YT_HANDLE_RE = re.compile(r"youtube\.com/(@[a-zA-Z0-9_.-]+|channel/(UC[a-zA-Z0-9_-]{22}))", re.I)
+_YT_ANY_URL_RE = re.compile(
+    r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/[^\s]+",
+    re.I,
+)
+_TT_TYPO_RE = re.compile(r"\b(?:ticktock|tictok|tik-tok)\.com\b", re.I)
 _TT_USER_RE = re.compile(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", re.I)
+_TT_SHORT_URL_RE = re.compile(r"https?://(?:vt|vm)\.tiktok\.com/[^\s]+", re.I)
+_BARE_HANDLE_RE = re.compile(r"^@?([a-zA-Z0-9_.-]{2,64})$")
 _ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
 
 
@@ -35,34 +42,11 @@ class FeedItem:
     url: str
 
 
-async def resolve_subscription_target(
-    raw_input: str,
+async def _resolve_youtube_url_or_handle(
+    raw: str,
 ) -> tuple[str, str, str, str, str | None] | None:
-    """
-    Resolve a user-supplied YouTube/TikTok channel URL or handle into:
-    `(platform, channel_id, channel_name, feed_url, latest_item_id)`.
-    """
-    text = (raw_input or "").strip()
-    if not text:
-        return None
-
-    # 1. TikTok profile URL or `tiktok:@user`
-    tt_match = _TT_USER_RE.search(text)
-    if tt_match or text.lower().startswith("tiktok:"):
-        handle = tt_match.group(1) if tt_match else text.split(":", 1)[1].strip().lstrip("@")
-        if not handle:
-            return None
-        profile_url = f"https://www.tiktok.com/@{handle}"
-        latest = await fetch_latest_tiktok_item(profile_url)
-        return (
-            "tiktok",
-            handle.lower(),
-            f"@{handle}",
-            profile_url,
-            latest.item_id if latest else None,
-        )
-
-    # 2. YouTube channel ID / URL / @handle
+    """Resolve a YouTube channel URL, video URL, channel ID, or @handle."""
+    text = raw.strip()
     yt_match = _YT_HANDLE_RE.search(text)
     channel_id: str | None = None
     channel_name = text
@@ -71,8 +55,17 @@ async def resolve_subscription_target(
         channel_id = yt_match.group(2)
     elif _YT_CHANNEL_ID_RE.fullmatch(text):
         channel_id = text
-    elif "youtube.com" in text.lower() or text.startswith("@"):
-        target_url = text if text.startswith("http") else f"https://www.youtube.com/{text}"
+    else:
+        url_match = _YT_ANY_URL_RE.search(text)
+        if url_match:
+            target_url = url_match.group(0)
+        elif text.startswith("@"):
+            target_url = f"https://www.youtube.com/{text}"
+        elif _BARE_HANDLE_RE.fullmatch(text):
+            target_url = f"https://www.youtube.com/@{text.lstrip('@')}"
+        else:
+            return None
+
         timeout = aiohttp.ClientTimeout(total=15)
         try:
             async with aiohttp.ClientSession(
@@ -109,6 +102,95 @@ async def resolve_subscription_target(
         feed_url,
         latest_item.item_id if latest_item else None,
     )
+
+
+async def _resolve_tiktok_handle(handle: str) -> tuple[str, str, str, str, str | None] | None:
+    clean = handle.strip().lstrip("@").split("?", 1)[0].split("/", 1)[0].strip()
+    if not clean or not _BARE_HANDLE_RE.fullmatch(clean):
+        return None
+    profile_url = f"https://www.tiktok.com/@{clean}"
+    latest = await fetch_latest_tiktok_item(profile_url)
+    return (
+        "tiktok",
+        clean.lower(),
+        f"@{clean}",
+        profile_url,
+        latest.item_id if latest else None,
+    )
+
+
+async def _expand_tiktok_shortlink(short_url: str) -> str | None:
+    timeout = aiohttp.ClientTimeout(total=12)
+    try:
+        async with aiohttp.ClientSession(
+            headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout
+        ) as session:
+            async with session.get(short_url, allow_redirects=True) as resp:
+                return str(resp.url)
+    except Exception as exc:
+        logger.debug("Failed to expand TikTok shortlink %s: %s", short_url, exc)
+        return None
+
+
+async def resolve_subscription_target(
+    raw_input: str,
+) -> tuple[str, str, str, str, str | None] | None:
+    """
+    Resolve a user-supplied YouTube/TikTok channel URL, video URL, or handle into:
+    `(platform, channel_id, channel_name, feed_url, latest_item_id)`.
+
+    Supports:
+    - Full YouTube/TikTok profile or video URLs (including query params & `vt.tiktok.com` shortlinks)
+    - Common TikTok domain typos (`ticktock.com`, `tictok.com`)
+    - Explicit prefixes: `tt <user>`, `tiktok <user>`, `tiktok:<user>`, `yt <channel>`, `youtube <channel>`
+    - Bare `@handle` or `username` (auto-checks YouTube, then TikTok)
+    """
+    text = (raw_input or "").strip()
+    if not text:
+        return None
+
+    # Normalize common TikTok typos (e.g. ticktock.com -> tiktok.com)
+    text = _TT_TYPO_RE.sub("tiktok.com", text)
+
+    # Expand TikTok short links (vt.tiktok.com / vm.tiktok.com)
+    short_m = _TT_SHORT_URL_RE.search(text)
+    if short_m:
+        expanded = await _expand_tiktok_shortlink(short_m.group(0))
+        if expanded:
+            text = expanded
+
+    # 1. Explicit platform prefix: `tt <handle>`, `tiktok <handle>`, `tiktok:<handle>`, `yt <handle>`, `youtube <handle>`
+    prefix_m = re.match(r"^(tt|tiktok|yt|youtube)[\s:]+(.+)$", text, re.I)
+    if prefix_m:
+        plat_key = prefix_m.group(1).lower()
+        target_part = prefix_m.group(2).strip()
+        if plat_key in ("tt", "tiktok"):
+            tt_m = _TT_USER_RE.search(target_part)
+            return await _resolve_tiktok_handle(tt_m.group(1) if tt_m else target_part)
+        return await _resolve_youtube_url_or_handle(target_part)
+
+    # 2. TikTok profile or video URL (`tiktok.com/@username...`)
+    tt_match = _TT_USER_RE.search(text)
+    if tt_match:
+        return await _resolve_tiktok_handle(tt_match.group(1))
+
+    # 3. YouTube channel ID / URL (`youtube.com/...` or `youtu.be/...` or `UC...`)
+    if (
+        _YT_CHANNEL_ID_RE.fullmatch(text)
+        or _YT_ANY_URL_RE.search(text)
+        or "youtube.com" in text.lower()
+    ):
+        return await _resolve_youtube_url_or_handle(text)
+
+    # 4. Bare `@handle` or `username`: try YouTube first, then fall back to TikTok
+    bare_m = _BARE_HANDLE_RE.fullmatch(text)
+    if bare_m:
+        yt_res = await _resolve_youtube_url_or_handle(f"@{bare_m.group(1)}")
+        if yt_res is not None:
+            return yt_res
+        return await _resolve_tiktok_handle(bare_m.group(1))
+
+    return None
 
 
 async def fetch_latest_youtube_item(feed_url: str) -> tuple[str | None, FeedItem | None]:

@@ -428,6 +428,69 @@ async def execute_tool_calls(
                     input_audio_bytes,
                     start_offset_sec=offset_sec,
                 )
+
+        elif func_name == "manage_subscriptions":
+            from services.subscriptions import resolve_subscription_target
+            from utils.proxy import bot_proxy
+
+            sub_action = str(args.get("action") or "list").strip().lower()
+            target_str = str(args.get("target") or "").strip()
+            dl_extras = getattr(bot_proxy, "dl_extras", None)
+            if dl_extras is None:
+                tool_output = {"error": "Subscriptions service is unavailable."}
+            elif sub_action == "list":
+                subs = await dl_extras.list_subscriptions(target_chat_id)
+                tool_output = {
+                    "count": len(subs),
+                    "subscriptions": [
+                        {
+                            "id": s.sub_id,
+                            "platform": s.platform,
+                            "channel_name": s.channel_name,
+                            "feed_url": s.feed_url,
+                        }
+                        for s in subs
+                    ],
+                }
+            elif sub_action == "unsubscribe":
+                if not target_str:
+                    tool_output = {"error": "Missing 'target' (subscription ID or channel name)."}
+                else:
+                    removed = await dl_extras.remove_subscription(target_chat_id, target_str)
+                    tool_output = {
+                        "status": "unsubscribed" if removed else "not_found",
+                        "target": target_str,
+                    }
+            elif sub_action == "subscribe":
+                if not target_str:
+                    tool_output = {"error": "Missing 'target' (YouTube/TikTok URL or @handle)."}
+                else:
+                    resolved = await resolve_subscription_target(target_str)
+                    if resolved is None:
+                        tool_output = {
+                            "status": "error",
+                            "error": f"Could not resolve YouTube or TikTok channel from '{target_str}'.",
+                        }
+                    else:
+                        platform, channel_id, channel_name, feed_url, last_item_id = resolved
+                        sub = await dl_extras.add_subscription(
+                            chat_id=target_chat_id,
+                            platform=platform,
+                            channel_id=channel_id,
+                            channel_name=channel_name,
+                            feed_url=feed_url,
+                            last_item_id=last_item_id,
+                        )
+                        tool_output = {
+                            "status": "subscribed",
+                            "sub_id": sub.sub_id,
+                            "platform": sub.platform,
+                            "channel_name": sub.channel_name,
+                            "feed_url": sub.feed_url,
+                            "note": "Chat will now automatically receive notifications when new videos are posted.",
+                        }
+            else:
+                tool_output = {"error": f"Unknown manage_subscriptions action: {sub_action}"}
         else:
             continue
 

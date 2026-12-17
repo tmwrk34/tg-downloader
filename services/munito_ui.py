@@ -439,6 +439,33 @@ AI_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_subscriptions",
+            "description": (
+                "Manage this chat's YouTube & TikTok creator feed subscriptions. "
+                "Use this whenever a user asks you to subscribe ('подпишись', 'підпишись', 'track channel'), "
+                "unsubscribe ('отпишись', 'відпишись'), or list active subscriptions ('подписки', 'підписки'). "
+                "When subscribing, pass the YouTube/TikTok profile URL, video URL, or handle (e.g. 'https://www.tiktok.com/@user', 'tt @user', 'yt @channel')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["subscribe", "unsubscribe", "list"],
+                        "description": "Action to perform: subscribe, unsubscribe, or list.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Channel URL, video URL, @handle (for subscribe), or subscription ID / channel name (for unsubscribe).",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"

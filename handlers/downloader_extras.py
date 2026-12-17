@@ -528,9 +528,9 @@ async def media_action_callback_handler(callback: CallbackQuery) -> None:
 # ---------------------------------------------------------------------------
 
 
-@downloader_extras_router.message(Command("sub", "subscribe", "підписатись"))
+@downloader_extras_router.message(Command("sub", "subscribe", "підписатись", "подписаться"))
 async def subscribe_command_handler(message: Message, command: CommandObject) -> None:
-    """Subscribe this chat to a YouTube or TikTok creator (`/sub <url_or_@handle>`)."""
+    """Subscribe this chat to a YouTube or TikTok creator (`/sub <url_or_@handle>` or reply to a link)."""
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
     if not await is_chat_admin(message.bot, chat_id, user_id):
@@ -538,12 +538,15 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
         return
 
     raw = (command.args or "").strip()
+    if not raw and message.reply_to_message:
+        raw = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
+
     if not raw:
         await safe_reply(
             message,
-            "🔔 Використання:\n"
-            "• <code>/sub https://youtube.com/@channel</code>\n"
-            "• <code>/sub https://tiktok.com/@username</code>\n"
+            "🔔 Використання (або відповіси <code>/sub</code> на повідомлення з посиланням):\n"
+            "• <code>/sub https://youtube.com/@channel</code> або <code>/sub yt @channel</code>\n"
+            "• <code>/sub https://tiktok.com/@username</code> або <code>/sub tt @username</code>\n"
             "Переглянути підписки: <code>/subs_list</code> | Відписатись: <code>/unsub &lt;id/назва&gt;</code>",
             parse_mode="HTML",
         )
@@ -552,7 +555,11 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
     status = await safe_reply(message, "🔎 Перевіряю канал... ⏳")
     resolved = await resolve_subscription_target(raw)
     if resolved is None:
-        await status.edit_text("❌ Не вдалося розпізнати YouTube або TikTok канал.")
+        await status.edit_text(
+            "❌ Не вдалося розпізнати YouTube або TikTok канал.\n"
+            "Спробуй: <code>/sub tt @username</code> або <code>/sub yt @channel</code>",
+            parse_mode="HTML",
+        )
         return
 
     platform, channel_id, channel_name, feed_url, last_item_id = resolved
@@ -572,7 +579,7 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
     )
 
 
-@downloader_extras_router.message(Command("unsub", "unsubscribe", "відписатись"))
+@downloader_extras_router.message(Command("unsub", "unsubscribe", "відписатись", "отписаться"))
 async def unsubscribe_command_handler(message: Message, command: CommandObject) -> None:
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
@@ -598,7 +605,7 @@ async def unsubscribe_command_handler(message: Message, command: CommandObject) 
         )
 
 
-@downloader_extras_router.message(Command("subs_list", "підписки"))
+@downloader_extras_router.message(Command("subs_list", "підписки", "подписки"))
 async def list_subscriptions_command_handler(message: Message) -> None:
     subs = await bot.dl_extras.list_subscriptions(message.chat.id)
     if not subs:
