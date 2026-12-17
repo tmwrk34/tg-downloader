@@ -60,4 +60,36 @@ async def test_games_and_poker_handlers():
         mock_reply.reset_mock()
         await poker_table_handler(msg, fake_bot)
         mock_reply.assert_called_once()
-        assert "Стіл Техаського Холдему" in mock_reply.call_args[0][0]
+        assert "Покерний стіл Таверни" in mock_reply.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_poker_ws_auto_sit_and_ready(monkeypatch):
+    monkeypatch.setenv("WEBAPP_DEV_MODE", "1")
+    server = GamesWebServer(bot_token="test_token", host="127.0.0.1", port=8091)
+    await server.start()
+
+    try:
+        async with aiohttp_client_session() as session:
+            async with session.ws_connect("http://127.0.0.1:8091/ws/poker?chat_id=-100999") as ws:
+                first_msg = await ws.receive_json(timeout=5)
+                assert first_msg["type"] == "state"
+                data = first_msg["data"]
+                assert data["small_blind"] == 10
+                assert data["big_blind"] == 20
+                seated = [s for s in data["seats"] if s is not None]
+                assert len(seated) == 1
+                assert seated[0]["user_id"] == 999999
+                assert seated[0]["is_ready"] is False
+
+                await ws.send_json({"action": "toggle_ready"})
+                notify = await ws.receive_json(timeout=5)
+                assert notify["type"] == "notify"
+                assert notify["success"] is True
+
+                updated = await ws.receive_json(timeout=5)
+                assert updated["type"] == "state"
+                seated_after = [s for s in updated["data"]["seats"] if s is not None]
+                assert seated_after[0]["is_ready"] is True
+    finally:
+        await server.stop()

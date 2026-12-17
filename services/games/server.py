@@ -71,12 +71,12 @@ class GamesWebServer:
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?v=2&{request.query_string}" if request.query_string else "?v=2"
+        qs = f"?v=3&{request.query_string}" if request.query_string else "?v=3"
         return web.HTTPFound(location=f"/poker/index.html{qs}")
 
     async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
-        if request.query.get("v") != "2":
-            qs = f"?v=2&{request.query_string}" if request.query_string else "?v=2"
+        if request.query.get("v") != "3":
+            qs = f"?v=3&{request.query_string}" if request.query_string else "?v=3"
             return web.HTTPFound(location=f"/poker/index.html{qs}")
         return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 
@@ -115,8 +115,8 @@ class GamesWebServer:
     @staticmethod
     def _serialize_state(table: PokerTable, viewer_user_id: int | None) -> dict[str, Any]:
         state = table.to_view_dict(viewer_user_id=viewer_user_id)
-        state["small_blind"] = table.small_blind
-        state["big_blind"] = table.big_blind
+        state["small_blind"] = table.config.small_blind
+        state["big_blind"] = table.config.big_blind
         hand_rank = ""
         if viewer_user_id is not None:
             player = table.get_player(viewer_user_id)
@@ -172,13 +172,24 @@ class GamesWebServer:
         # Wire table state change broadcast
         table._on_state_change = self._broadcast_table_state
 
-        # Send initial table state to viewer
-        await ws.send_json(
-            {
-                "type": "state",
-                "data": self._serialize_state(table, viewer_user_id=user_id),
-            }
-        )
+        # Auto-sit player at the first available seat when entering the room
+        auto_sat = False
+        if table.get_player(user_id) is None:
+            auto_sat, _ = table.sit_down(
+                user_id=user_id,
+                display_name=display_name,
+                username=username,
+            )
+
+        if auto_sat:
+            await self._broadcast_table_state(table)
+        else:
+            await ws.send_json(
+                {
+                    "type": "state",
+                    "data": self._serialize_state(table, viewer_user_id=user_id),
+                }
+            )
 
         try:
             async for msg in ws:
@@ -224,6 +235,11 @@ class GamesWebServer:
 
         elif action == "stand":
             ok, msg = table.stand_up(user_id=user_id)
+            await ws.send_json({"type": "notify", "success": ok, "message": msg})
+            await self._broadcast_table_state(table)
+
+        elif action == "toggle_ready":
+            ok, msg, _ = table.toggle_ready(user_id=user_id)
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
 

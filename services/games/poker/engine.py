@@ -154,6 +154,40 @@ class PokerTable:
         )
         return True, f"Ви отримали {self.config.starting_chips} фішок!"
 
+    def toggle_ready(self, user_id: int) -> tuple[bool, str, bool]:
+        """Toggle a player's ready state; auto-starts the hand when all eligible players are ready."""
+        if self.stage not in (GameStage.WAITING, GameStage.HAND_ENDED):
+            return False, "Роздача вже триває!", False
+
+        player = self.get_player(user_id)
+        if not player:
+            return False, "Спочатку сядьте за стіл!", False
+
+        if player.chips < self.config.big_blind:
+            return False, "Недостатньо фішок! Візьміть ребай.", False
+
+        player.is_ready = not player.is_ready
+        eligible = [p for p in self.seats if p is not None and p.chips >= self.config.big_blind]
+        ready_count = sum(1 for p in eligible if p.is_ready)
+
+        if len(eligible) >= self.config.min_players_to_start and ready_count == len(eligible):
+            ok, msg = self.start_hand()
+            if ok:
+                return True, "Усі готові! Роздачу розпочато!", True
+            return False, msg, False
+
+        target = max(self.config.min_players_to_start, len(eligible))
+        if player.is_ready:
+            self.last_action_desc = f"{player.display_name} готовий ({ready_count}/{target})."
+            if len(eligible) < self.config.min_players_to_start:
+                return True, "Ви готові! Чекаємо ще гравців…", False
+            return True, f"Ви готові ({ready_count}/{target})!", False
+
+        self.last_action_desc = (
+            f"{player.display_name} скасував готовність ({ready_count}/{target})."
+        )
+        return True, "Готовність скасовано.", False
+
     # -------------------------------------------------------------------------
     # Game Loop & Hand Start
     # -------------------------------------------------------------------------

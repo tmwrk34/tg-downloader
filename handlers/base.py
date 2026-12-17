@@ -97,20 +97,20 @@ async def cmd_start(
         allowed = getattr(cfg, "allowed_chat_ids", set()) if cfg else set()
         public_url = getattr(cfg, "webapp_public_url", None) if cfg else None
         if target_chat_id and (not allowed or target_chat_id in allowed) and public_url:
-            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=2&chat_id={target_chat_id}"
+            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=3&chat_id={target_chat_id}"
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
                         InlineKeyboardButton(
-                            text="🃏 Відкрити Покерний Стіл",
+                            text="🃏 Відкрити стіл",
                             web_app=WebAppInfo(url=webapp_url),
                         )
                     ]
                 ]
             )
             await message.answer(
-                "🍺 <b>Стіл Техаського Холдему готовий!</b>\n"
-                "Натисни кнопку нижче, щоб відкрити Mini App і приєднатися до роздачі:",
+                "🃏 <b>Покерний стіл готовий!</b>\n"
+                "Натисни кнопку нижче, щоб зайти в кімнату за стіл:",
                 reply_markup=kb,
                 parse_mode="HTML",
             )

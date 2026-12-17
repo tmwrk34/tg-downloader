@@ -209,7 +209,7 @@ function renderTableState(data) {
     }
     document.getElementById("pot-amount").textContent = data.pot ?? 0;
     document.getElementById("action-summary").textContent =
-        data.last_action || "Сідай за стіл і тисни «Роздати карти»";
+        data.last_action || "Натисни «Готово», щоб почати роздачу";
 
     // 2. Community Cards
     const ccContainer = document.getElementById("community-cards");
@@ -233,6 +233,11 @@ function renderTableState(data) {
     let iAmSeated = false;
     let myChips = 0;
     let myHoleCards = null;
+    let myReady = false;
+    let readyCount = 0;
+    let eligibleCount = 0;
+    const isLobbyStage = data.stage === "waiting" || data.stage === "ended";
+    const bigBlind = data.big_blind || 20;
 
     (data.seats || []).forEach((seat, idx) => {
         const seatElem = document.getElementById(`seat-${idx}`);
@@ -247,6 +252,11 @@ function renderTableState(data) {
                 </div>
             `;
             return;
+        }
+
+        if (seat.chips >= bigBlind) {
+            eligibleCount += 1;
+            if (seat.is_ready) readyCount += 1;
         }
 
         const isTurn = data.current_turn_seat === idx;
@@ -264,6 +274,10 @@ function renderTableState(data) {
         seatElem.className = classes.join(" ");
 
         const dealerBadge = isDealer ? '<span class="dealer-chip">D</span>' : "";
+        const readyBadge =
+            isLobbyStage && seat.is_ready
+                ? '<div class="seat-ready-badge">✓ Готовий</div>'
+                : "";
         const betPill =
             seat.current_bet > 0
                 ? `<div class="seat-bet">${isAllIn ? "ALL-IN " : ""}${seat.current_bet}</div>`
@@ -293,6 +307,7 @@ function renderTableState(data) {
                         <div class="seat-chips">${seat.chips} 🪙</div>
                     </div>
                 </div>
+                ${readyBadge}
                 ${betPill}
                 ${miniCardsHtml}
             </div>
@@ -302,6 +317,7 @@ function renderTableState(data) {
             iAmSeated = true;
             myChips = seat.chips;
             myHoleCards = seat.hole_cards;
+            myReady = Boolean(seat.is_ready);
         }
     });
 
@@ -363,6 +379,19 @@ function renderTableState(data) {
         document.getElementById("raise-panel").classList.add("hidden");
         lobbyActions.classList.remove("hidden");
 
+        const readyBtn = document.getElementById("btn-ready");
+        if (readyBtn) {
+            const showReady = isLobbyStage && iAmSeated && myChips >= bigBlind;
+            readyBtn.classList.toggle("hidden", !showReady);
+            if (showReady) {
+                const target = Math.max(2, eligibleCount);
+                readyBtn.textContent = myReady
+                    ? `Готовий ✓ (${readyCount}/${target})`
+                    : `✓ Готово (${readyCount}/${target})`;
+                readyBtn.classList.toggle("is-ready", myReady);
+            }
+        }
+
         document.getElementById("btn-stand").classList.toggle("hidden", !iAmSeated);
         document.getElementById("btn-rebuy").classList.toggle("hidden", !(iAmSeated && myChips === 0));
     }
@@ -422,6 +451,11 @@ function sendRaise() {
     const val = parseInt(document.getElementById("raise-slider").value, 10);
     sendAction("raise", val);
     document.getElementById("raise-panel").classList.add("hidden");
+}
+
+function sendToggleReady() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ action: "toggle_ready" }));
 }
 
 function sendStartHand() {

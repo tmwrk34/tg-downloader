@@ -49,11 +49,13 @@ class Player:
     hole_cards: list[Card] = field(default_factory=list)
     current_bet: int = 0  # Chips bet in the current betting round
     total_hand_bet: int = 0  # Total chips invested into the whole hand (for pot split)
+    is_ready: bool = False  # Ready-up flag for automatic hand start
 
     def reset_for_hand(self) -> None:
         self.hole_cards = []
         self.current_bet = 0
         self.total_hand_bet = 0
+        self.is_ready = False
         if self.chips > 0 and self.status != PlayerStatus.SITTING_OUT:
             self.status = PlayerStatus.ACTIVE
         elif self.chips == 0:
@@ -69,6 +71,7 @@ class Player:
             "status": self.status.value,
             "current_bet": self.current_bet,
             "total_hand_bet": self.total_hand_bet,
+            "is_ready": self.is_ready,
             "has_cards": len(self.hole_cards) == 2,
             "hole_cards": [c.display for c in self.hole_cards] if include_private_cards else None,
         }

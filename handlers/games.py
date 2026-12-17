@@ -90,6 +90,17 @@ async def _resolve_bot_username(active_bot: Bot) -> str | None:
     return username if isinstance(username, str) and username.strip() else None
 
 
+def _build_poker_invite_html(*, is_private: bool = False) -> str:
+    if is_private:
+        return (
+            "🃏 <b>Покерний стіл Таверни</b>\n"
+            "Натисни кнопку нижче, щоб відкрити кімнату та сісти за стіл:"
+        )
+    return (
+        "🃏 <b>Покерний стіл Таверни</b>\nНатисни кнопку нижче, щоб перейти в бота й відкрити стіл:"
+    )
+
+
 def _build_poker_keyboard(
     chat_id: int,
     bot_username: str | None = None,
@@ -97,43 +108,18 @@ def _build_poker_keyboard(
     is_private: bool = False,
 ) -> InlineKeyboardMarkup:
     public_url = _get_webapp_public_url()
-    rows = []
+    rows: list[list[InlineKeyboardButton]] = []
 
-    # 1. Main Action Button:
     # Telegram Bot API only allows inline `web_app` buttons in private chats (groups return BUTTON_TYPE_INVALID).
-    # In groups, link to private `/start poker_<chat_id>` which opens the Mini App button in 1 tap!
+    # In groups, link to private `/start poker_<chat_id>` which opens the Mini App button in 1 tap.
     if public_url and (is_private or chat_id > 0):
-        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=2&chat_id={chat_id}"
+        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=3&chat_id={chat_id}"
         rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🍺 Відкрити Стіл (Mini App)", web_app=WebAppInfo(url=webapp_url)
-                )
-            ]
+            [InlineKeyboardButton(text="🃏 Відкрити стіл", web_app=WebAppInfo(url=webapp_url))]
         )
     elif bot_username:
         deep_link = f"https://t.me/{bot_username}?start=poker_{chat_id}"
-        rows.append([InlineKeyboardButton(text="🍺 Відкрити Стіл (Mini App)", url=deep_link)])
-
-    # 2. In-Chat Quick Action Buttons
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="🪑 Сісти / Встати", callback_data=f"poker:toggle_seat:{chat_id}"
-            ),
-            InlineKeyboardButton(text="👀 Мої карти", callback_data=f"poker:peek:{chat_id}"),
-            InlineKeyboardButton(text="▶️ Роздати", callback_data=f"poker:start:{chat_id}"),
-        ]
-    )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="✅ Чек / Колл", callback_data=f"poker:action:call:{chat_id}"
-            ),
-            InlineKeyboardButton(text="❌ Пас", callback_data=f"poker:action:fold:{chat_id}"),
-            InlineKeyboardButton(text="🔥 Рейз 2x", callback_data=f"poker:action:raise:{chat_id}"),
-        ]
-    )
+        rows.append([InlineKeyboardButton(text="🃏 Перейти в бота (Покер)", url=deep_link)])
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -166,15 +152,14 @@ async def games_hub_handler(message: Message, bot: Bot) -> None:
 async def poker_table_handler(message: Message, bot: Bot) -> None:
     """Open or create a poker table in this chat."""
     chat_id = message.chat.id
-    table = games_manager.get_or_create_poker_table(chat_id)
-    view = table.to_view_dict()
+    games_manager.get_or_create_poker_table(chat_id)
 
     bot_username = await _resolve_bot_username(bot)
     is_private = message.chat.type == "private"
 
-    card_text = _build_poker_card_html(view)
+    invite_text = _build_poker_invite_html(is_private=is_private)
     kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
-    await safe_reply(message, card_text, reply_markup=kb, parse_mode="HTML")
+    await safe_reply(message, invite_text, reply_markup=kb, parse_mode="HTML")
 
 
 @games_router.callback_query(F.data.startswith("games:launch_poker:"))
@@ -182,8 +167,7 @@ async def on_launch_poker_callback(callback: CallbackQuery, bot: Bot) -> None:
     if not callback.data:
         return
     chat_id = int(callback.data.split(":")[-1])
-    table = games_manager.get_or_create_poker_table(chat_id)
-    view = table.to_view_dict()
+    games_manager.get_or_create_poker_table(chat_id)
 
     bot_username = await _resolve_bot_username(bot)
     is_private = bool(
@@ -192,10 +176,10 @@ async def on_launch_poker_callback(callback: CallbackQuery, bot: Bot) -> None:
         and callback.message.chat.type == "private"
     )
 
-    card_text = _build_poker_card_html(view)
+    invite_text = _build_poker_invite_html(is_private=is_private)
     kb = _build_poker_keyboard(chat_id, bot_username, is_private=is_private)
     if callback.message:
-        await callback.message.edit_text(card_text, reply_markup=kb, parse_mode="HTML")
+        await callback.message.edit_text(invite_text, reply_markup=kb, parse_mode="HTML")
     await callback.answer()
 
 

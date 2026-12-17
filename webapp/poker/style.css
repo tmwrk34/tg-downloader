@@ -522,6 +522,17 @@ html, body {
     font-variant-numeric: tabular-nums;
 }
 
+.seat-ready-badge {
+    margin-top: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, 0.18);
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    color: #86efac;
+    font-size: 10px;
+    font-weight: 700;
+}
+
 .seat-mini-cards {
     display: flex;
     gap: 3px;
@@ -638,6 +649,13 @@ html, body {
     background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
     color: #052e16;
     box-shadow: 0 4px 14px rgba(34, 197, 94, 0.28);
+}
+
+.btn-deal.is-ready {
+    background: rgba(34, 197, 94, 0.16);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    box-shadow: none;
 }
 
 .btn-stand {
