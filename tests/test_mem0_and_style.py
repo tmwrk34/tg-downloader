@@ -361,10 +361,13 @@ async def test_mem0_forget_and_score_filter_and_noise_guard(tmp_path):
     )
     svc._memory = fake_mem
 
-    # Low-score item (0.12 < 0.35) should be excluded from memory block
+    # Low-score item (0.12 < 0.35) should be excluded from both memory block and search_memories
     block = await svc.build_memory_block(chat_id=-1001, query="песочница", min_score=0.35)
     assert "Песочница не работает" in block
     assert "espresso" not in block
+
+    hits = await svc.search_memories(chat_id=-1001, query="песочница", min_score=0.35)
+    assert hits == ["Песочница не работает на втором файле"]
 
     # Transient error replies must not be buffered into passive or exchange extraction
     assert (

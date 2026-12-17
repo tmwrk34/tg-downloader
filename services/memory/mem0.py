@@ -632,11 +632,31 @@ class LocalMem0Service:
         query: str,
         user_id: int | None = None,
         limit: int = 6,
+        min_score: float = 0.35,
     ) -> list[str]:
         """Search both group and optional user memories for tool calls."""
         if not self.is_available:
             return []
         found: list[str] = []
+        seen_norm: set[str] = set()
+
+        def _accept(item: dict[str, Any]) -> None:
+            t = str(item.get("memory") or "").strip()
+            if not t or _is_transient_noise(t):
+                return
+            raw_score = item.get("score")
+            if raw_score is not None:
+                try:
+                    if float(raw_score) < min_score:
+                        return
+                except (TypeError, ValueError):
+                    pass
+            norm = _normalize_fact(t)
+            if not norm or norm in seen_norm:
+                return
+            seen_norm.add(norm)
+            found.append(t)
+
         try:
             raw_chat = await asyncio.to_thread(
                 self._sync_search,
@@ -645,9 +665,7 @@ class LocalMem0Service:
                 limit=limit,
             )
             for item in raw_chat:
-                t = str(item.get("memory") or "").strip()
-                if t and t not in found:
-                    found.append(t)
+                _accept(item)
             if user_id is not None:
                 raw_user = await asyncio.to_thread(
                     self._sync_search,
@@ -656,9 +674,7 @@ class LocalMem0Service:
                     limit=limit,
                 )
                 for item in raw_user:
-                    t = str(item.get("memory") or "").strip()
-                    if t and t not in found:
-                        found.append(t)
+                    _accept(item)
         except Exception as exc:
             logger.debug("Mem0 search_memories failed: %s", exc)
         return found[:limit]

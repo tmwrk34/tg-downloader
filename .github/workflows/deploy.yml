@@ -97,15 +97,20 @@ jobs:
           DOCKER_BUILDKIT: "1"
           COMPOSE_DOCKER_CLI_BUILD: "1"
         run: |
-          # Only rebuild python-sandbox (which compiles Rust Sculta) if sandbox/ changed or image is missing
+          # Rebuild python-sandbox whenever sandbox/ files change (content hash works with shallow checkout) or image is missing
           SANDBOX_IMG=$(docker compose images -q python-sandbox 2>/dev/null || true)
-          if [ -z "$SANDBOX_IMG" ] || git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -q "^sandbox/"; then
+          SANDBOX_HASH=$(sha256sum sandbox/Dockerfile sandbox/server.py | sha256sum | awk '{print $1}')
+          PREV_SANDBOX_HASH=$(cat data/.sandbox_build_hash 2>/dev/null || true)
+          if [ -z "$SANDBOX_IMG" ] || [ "$SANDBOX_HASH" != "$PREV_SANDBOX_HASH" ]; then
             docker compose build
+            printf '%s\n' "$SANDBOX_HASH" > data/.sandbox_build_hash
           else
             docker compose build bot
           fi
           # Ensure persistent ./data files (SQLite DBs, WAL/SHM, Qdrant, cookies) are writable by appuser (1000:1000)
           docker compose run --rm --no-deps --user 0 --entrypoint sh bot -c "chown -R 1000:1000 /app/data && chmod -R u+rwX /app/data"
+          # Ensure persistent sandbox_sessions volume is writable by sandboxuser (1001:1001)
+          docker compose run --rm --no-deps --user 0 --entrypoint sh python-sandbox -c "chown -R 1001:1001 /sessions && chmod -R u+rwX /sessions"
           docker compose up -d --remove-orphans
 
       - name: Prune unused images
