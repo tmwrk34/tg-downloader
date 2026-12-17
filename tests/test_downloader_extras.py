@@ -564,3 +564,81 @@ async def test_poll_subscriptions_youtube_sends_download_prompt_keyboard(tmp_pat
         assert "yt:subs:dQw4w9WgXcQ" in callbacks
     finally:
         extras.close()
+
+
+def test_youtube_is_music_detection():
+    from downloader.platforms.youtube import YouTubeService
+
+    assert YouTubeService.is_music("https://music.youtube.com/watch?v=dQw4w9WgXcQ") is True
+    assert YouTubeService.is_music("http://MUSIC.YOUTUBE.COM/watch?v=dQw4w9WgXcQ&si=abc") is True
+    assert YouTubeService.is_music("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is False
+    assert YouTubeService.is_music("https://youtu.be/dQw4w9WgXcQ") is False
+
+
+@pytest.mark.asyncio
+async def test_media_url_handler_auto_downloads_youtube_music_as_audio(tmp_path: Path):
+    from unittest.mock import MagicMock
+
+    import bot as bot_mod
+    from downloader.models import DownloadedMedia
+    from downloader.platforms.youtube import YouTubeService
+    from handlers.downloader import media_url_handler
+
+    url = "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=test123"
+    mp3_file = tmp_path / "song.mp3"
+    mp3_file.write_bytes(b"ID3fakeaudio")
+    fake_downloaded = DownloadedMedia(
+        filepath=mp3_file,
+        title="Never Gonna Give You Up",
+        artist="Rick Astley",
+        track="Never Gonna Give You Up",
+        filesize=mp3_file.stat().st_size,
+        duration=212.0,
+    )
+
+    yt_service = YouTubeService(
+        MediaDownloaderCore(download_dir=str(tmp_path), cleanup_stale=False)
+    )
+    yt_service.download = AsyncMock(return_value=fake_downloaded)  # type: ignore[method-assign]
+    yt_service.extract_metadata = AsyncMock(
+        side_effect=AssertionError("Should not prompt metadata menu")
+    )  # type: ignore[method-assign]
+
+    status_msg = MagicMock()
+    status_msg.edit_text = AsyncMock()
+    status_msg.delete = AsyncMock()
+
+    message = MagicMock()
+    message.chat = MagicMock(id=-1009)
+    message.from_user = MagicMock(id=42, first_name="Illya")
+    message.bot = MagicMock()
+    message.bot.send_chat_action = AsyncMock()
+    message.react = AsyncMock()
+    message.answer = AsyncMock(return_value=status_msg)
+    message.reply = AsyncMock(return_value=status_msg)
+
+    fake_registry = MagicMock()
+    fake_registry.get_service_by_name.return_value = yt_service
+
+    fake_cache = MagicMock()
+    fake_cache.get = AsyncMock(return_value=None)
+
+    send_mock = AsyncMock(return_value=True)
+
+    with (
+        patch.object(bot_mod, "platform_registry", fake_registry),
+        patch.object(bot_mod, "media_cache", fake_cache),
+        patch.object(bot_mod, "send_downloaded_media", send_mock),
+        patch("handlers.downloader._check_repeat_guard", new=AsyncMock()),
+        patch("handlers.downloader._post_download_hooks", new=AsyncMock()),
+    ):
+        await media_url_handler(message, url=url, platform="youtube")
+
+    yt_service.extract_metadata.assert_not_awaited()
+    yt_service.download.assert_awaited_once()
+    call_kwargs = yt_service.download.call_args.kwargs
+    assert call_kwargs["extra_opts"]["format"] == "bestaudio/best"
+    send_mock.assert_awaited_once()
+    assert send_mock.call_args.kwargs["is_audio_only"] is True
+    assert send_mock.call_args.kwargs["cache_key"] == "youtube:dQw4w9WgXcQ:audio"
+    status_msg.delete.assert_awaited_once()

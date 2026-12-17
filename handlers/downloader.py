@@ -475,16 +475,30 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
         await safe_reply(message, "Unsupported platform.")
         return
 
-    # Check cache for immediate delivery (TikTok, Instagram, YouTube Shorts, etc.)
+    # Check cache for immediate delivery (TikTok, Instagram, YouTube Shorts, YouTube Music, etc.)
+    is_yt_music = (
+        platform == "youtube"
+        and isinstance(service, YouTubeService)
+        and YouTubeService.is_music(url)
+    )
     is_yt_long = (
         platform == "youtube"
         and isinstance(service, YouTubeService)
         and not YouTubeService.is_short(url)
+        and not is_yt_music
     )
 
     cache_key: str | None = None
     if not is_yt_long:
-        cache_key = await get_canonical_cache_key(url, platform=platform)
+        if is_yt_music:
+            yt_vid = YouTubeService.extract_video_id(url)
+            cache_key = (
+                f"youtube:{yt_vid}:audio"
+                if yt_vid
+                else await get_canonical_cache_key(url, platform=platform)
+            )
+        else:
+            cache_key = await get_canonical_cache_key(url, platform=platform)
         await _check_repeat_guard(message, cache_key)
         cached = await bot.media_cache.get(cache_key)
         if cached:
@@ -609,12 +623,13 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
                 await status_msg.edit_text(f"Failed to fetch YouTube metadata: {e}")
                 return
 
-    # For TikTok, Instagram, YouTube Shorts, and direct platforms: download immediately
-    label = (
-        "YouTube Short"
-        if (platform == "youtube" and YouTubeService.is_short(url))
-        else platform.capitalize()
-    )
+    # For TikTok, Instagram, YouTube Shorts, YouTube Music, and direct platforms: download immediately
+    if is_yt_music:
+        label = "YouTube Music"
+    elif platform == "youtube" and YouTubeService.is_short(url):
+        label = "YouTube Short"
+    else:
+        label = platform.capitalize()
 
     async with bot.worker_limiter.singleflight(cache_key):
         if cache_key:
@@ -651,18 +666,30 @@ async def media_url_handler(message: Message, url: str, platform: str) -> None:
             if was_queued:
                 await status_msg.edit_text(f"Downloading {label} media... Please wait ⏳")
 
+        chat_action = ChatAction.UPLOAD_VOICE if is_yt_music else ChatAction.UPLOAD_VIDEO
         try:
             async with (
                 bot.worker_limiter.acquire_download(on_queued=_on_queued, on_active=_on_active),
-                chat_action_heartbeat(message, ChatAction.UPLOAD_VIDEO),
+                chat_action_heartbeat(message, chat_action),
             ):
-                downloaded = await asyncio.wait_for(
-                    service.download(url),
-                    timeout=DOWNLOAD_TIMEOUT_SECONDS,
-                )
+                if is_yt_music and isinstance(service, YouTubeService):
+                    audio_opts = service.get_format_options("audio")
+                    async with bot.worker_limiter.acquire_transcode():
+                        downloaded = await asyncio.wait_for(
+                            service.download(url, extra_opts=audio_opts),
+                            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                        )
+                else:
+                    downloaded = await asyncio.wait_for(
+                        service.download(url),
+                        timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                    )
                 async with downloaded:
                     sent = await bot.send_downloaded_media(
-                        status_msg, downloaded, cache_key=cache_key
+                        status_msg,
+                        downloaded,
+                        is_audio_only=is_yt_music,
+                        cache_key=cache_key,
                     )
                     if sent:
                         await status_msg.delete()

@@ -107,6 +107,11 @@ class YouTubeService(BasePlatformService):
         """Check whether the given YouTube URL points directly to a Short."""
         return "/shorts/" in url
 
+    @staticmethod
+    def is_music(url: str) -> bool:
+        """Check whether the given YouTube URL points to YouTube Music (`music.youtube.com`)."""
+        return bool(re.match(r"^https?://music\.youtube\.com/", (url or "").strip(), re.IGNORECASE))
+
     @property
     def platform_name(self) -> str:
         return "youtube"
