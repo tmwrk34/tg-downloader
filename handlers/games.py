@@ -169,7 +169,13 @@ async def _broadcast_poker_state(table) -> None:
         pass
 
 
-async def _perform_poker_reset(message: Message, active_bot: Bot) -> None:
+async def _perform_poker_reset(
+    message: Message, active_bot: Bot, *, is_admin: bool = False
+) -> None:
+    if not is_admin:
+        await safe_reply(message, "🔒 Только администратор может сбросить покерную комнату.")
+        return
+
     chat_id = message.chat.id
     table, removed = games_manager.reset_poker_table(chat_id)
     await _broadcast_poker_state(table)
@@ -187,17 +193,17 @@ async def _perform_poker_reset(message: Message, active_bot: Bot) -> None:
 
 
 @games_router.message(Command("poker_reset", "reset_poker", "покер_сброс", "сброс_покера"))
-async def poker_reset_handler(message: Message, bot: Bot) -> None:
-    """Reset the poker room for this chat, kicking all seated players and clearing the table."""
-    await _perform_poker_reset(message, bot)
+async def poker_reset_handler(message: Message, bot: Bot, is_admin: bool = False) -> None:
+    """Reset the poker room for this chat (admin only)."""
+    await _perform_poker_reset(message, bot, is_admin=is_admin)
 
 
 @games_router.message(Command("poker", "холдем", "покер"))
-async def poker_table_handler(message: Message, bot: Bot) -> None:
-    """Open or create a poker table in this chat (or reset via `/poker reset`)."""
+async def poker_table_handler(message: Message, bot: Bot, is_admin: bool = False) -> None:
+    """Open or create a poker table in this chat (or reset via `/poker reset` for admins)."""
     raw_parts = (message.text or "").strip().split(maxsplit=1)
     if len(raw_parts) > 1 and raw_parts[1].strip().lower() in _RESET_SUBCOMMANDS:
-        await _perform_poker_reset(message, bot)
+        await _perform_poker_reset(message, bot, is_admin=is_admin)
         return
 
     chat_id = message.chat.id
