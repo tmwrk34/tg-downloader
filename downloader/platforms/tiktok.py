@@ -40,11 +40,18 @@ class TikTokService(BasePlatformService):
         return bool(pattern and pattern.search(url))
 
     def get_ytdl_options(self) -> dict[str, Any]:
-        return {
+        opts: dict[str, Any] = {
             "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "merge_output_format": "mp4",
             "ignore_no_formats_error": True,
         }
+        try:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+
+            opts["impersonate"] = ImpersonateTarget("chrome")
+        except Exception:
+            pass
+        return opts
 
     def _extract_photo_metadata_sync(self, url: str) -> MediaMetadata:
         norm_url = re.sub(r"/photo/(\d+)", r"/video/\1", url)

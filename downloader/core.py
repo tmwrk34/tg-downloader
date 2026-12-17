@@ -40,6 +40,7 @@ def resolve_shortlink_url(
             _shortlink_cache.move_to_end(url)
             return _shortlink_cache[url]
 
+    resolved: str | None = None
     try:
         req = urllib.request.Request(
             url,
@@ -47,27 +48,54 @@ def resolve_shortlink_url(
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             resolved = resp.geturl()
-        if resolved and resolved != url:
-            with _shortlink_lock:
-                _shortlink_cache[url] = resolved
-                if len(_shortlink_cache) > _SHORTLINK_CACHE_MAX:
-                    _shortlink_cache.popitem(last=False)
+    except Exception as urllib_err:
+        # Fallback to curl_cffi Chrome TLS impersonation (fixes TikTok TLSV1_ALERT_INTERNAL_ERROR)
+        try:
+            from curl_cffi import requests as cffi_requests
+
+            cffi_resp = cffi_requests.get(
+                url,
+                impersonate="chrome",
+                allow_redirects=True,
+                timeout=timeout,
+            )
+            resolved = str(cffi_resp.url or "")
+        except Exception as cffi_err:
+            logger.warning(
+                "Failed to resolve shortlink %s (urllib=%s, curl_cffi=%s)",
+                url,
+                urllib_err,
+                cffi_err,
+            )
+            return url
+
+    if resolved and resolved != url:
+        with _shortlink_lock:
+            _shortlink_cache[url] = resolved
+            if len(_shortlink_cache) > _SHORTLINK_CACHE_MAX:
+                _shortlink_cache.popitem(last=False)
         return resolved
-    except Exception as e:
-        logger.warning("Failed to resolve shortlink %s: %s", url, e)
-        return url
+    return url
 
 
 def download_url_to_file(url: str, dest_path: Path, timeout: int = 30) -> None:
-    """Download a remote media URL directly to disk with a 64KB streaming buffer."""
+    """Download a remote media URL directly to disk with curl_cffi TLS fallback."""
     headers = {
         "User-Agent": _DEFAULT_USER_AGENT,
         "Accept": "*/*",
     }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        with open(dest_path, "wb") as out_file:
-            shutil.copyfileobj(response, out_file, length=65536)
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            with open(dest_path, "wb") as out_file:
+                shutil.copyfileobj(response, out_file, length=65536)
+        return
+    except Exception:
+        from curl_cffi import requests as cffi_requests
+
+        cffi_resp = cffi_requests.get(url, impersonate="chrome", timeout=timeout)
+        cffi_resp.raise_for_status()
+        dest_path.write_bytes(cffi_resp.content)
 
 
 _last_written_raw_cookies: str | None = None
