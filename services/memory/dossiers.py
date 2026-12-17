@@ -506,10 +506,13 @@ class _DossierMixin:
         active_user_name: str | None = None,
         query_text: str | None = None,
         limit: int = 5,
+        only_matching: bool = False,
     ) -> list[UserDossier]:
         """
         Retrieve relevant user dossiers for a chat: prioritizes active speaker
         and any users mentioned in `query_text`. Automatically deduplicates on fetch.
+        When `only_matching=True`, only dossiers whose name/username or traits
+        match `query_text` are returned (no unrelated fallback dossiers).
         """
         self.deduplicate_user_dossiers(chat_id)
         with self._lock:
@@ -545,27 +548,40 @@ class _DossierMixin:
                 return []
 
             if active_user_id is None and not active_user_name and not query_text:
-                return all_dossiers[:limit]
+                return [] if only_matching else all_dossiers[:limit]
 
             prioritized: list[UserDossier] = []
             others: list[UserDossier] = []
-            q_low = (query_text or "").lower()
+            q_low = (query_text or "").strip().lower()
             act_name_low = (active_user_name or "").strip().lower()
 
             for d in all_dossiers:
                 is_active = (active_user_id is not None and d.user_id == active_user_id) or (
                     act_name_low and d.display_name.lower() == act_name_low
                 )
+                d_name_low = d.display_name.lower()
+                d_uname_low = (d.username or "").lower()
                 is_mentioned = bool(
                     q_low
                     and (
-                        d.display_name.lower() in q_low
-                        or (d.username and d.username.lower() in q_low)
+                        d_name_low in q_low
+                        or (len(q_low) >= 3 and q_low in d_name_low)
+                        or (
+                            d_uname_low
+                            and (d_uname_low in q_low or (len(q_low) >= 3 and q_low in d_uname_low))
+                        )
                     )
                 )
-                if is_active or is_mentioned:
+                trait_match = bool(
+                    only_matching
+                    and q_low
+                    and any(self._trait_matches_query(q_low, t) for t in d.traits)
+                )
+                if is_active or is_mentioned or trait_match:
                     prioritized.append(d)
                 else:
                     others.append(d)
 
+            if only_matching:
+                return prioritized[:limit]
             return (prioritized + others)[:limit]

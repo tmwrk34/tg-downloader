@@ -206,6 +206,7 @@ async def execute_tool_calls(
                 chat_id=target_chat_id,
                 query_text=query,
                 limit=3,
+                only_matching=True,
             )
             mem0_hits = await service.mem0_service.search_memories(
                 chat_id=target_chat_id,

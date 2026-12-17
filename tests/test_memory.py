@@ -761,3 +761,53 @@ async def test_chat_style_and_events_learning(tmp_path: Path):
     assert clean_stats.episodic_count == 0
 
     svc.close()
+
+
+@pytest.mark.asyncio
+async def test_search_dossiers_only_matching_excludes_irrelevant_users(tmp_path: Path):
+    svc = MunitoAIService(api_key="test_key", db_path=tmp_path / "dossier_filter.db")
+    chat_id = -100999
+    try:
+        await svc.update_user_dossier(
+            chat_id=chat_id,
+            user_name="Illya",
+            trait_or_note="Любить програмувати на Python і грати в покер",
+            user_id=10,
+            username="illya_dev",
+        )
+        await svc.update_user_dossier(
+            chat_id=chat_id,
+            user_name="Snrses",
+            trait_or_note="Колекціонує вінтажні синтезатори",
+            user_id=20,
+            username="snrses",
+        )
+
+        # Unrelated marker query returns empty list when only_matching=True
+        none_found = svc.memory_manager.get_user_dossiers(
+            chat_id=chat_id,
+            query_text="TEST_MARKER_99999",
+            limit=3,
+            only_matching=True,
+        )
+        assert none_found == []
+
+        # Matching by trait keyword returns only the matching user
+        by_trait = svc.memory_manager.get_user_dossiers(
+            chat_id=chat_id,
+            query_text="синтезатори",
+            limit=3,
+            only_matching=True,
+        )
+        assert [d.display_name for d in by_trait] == ["Snrses"]
+
+        # Matching by name returns only that user
+        by_name = svc.memory_manager.get_user_dossiers(
+            chat_id=chat_id,
+            query_text="Illya",
+            limit=3,
+            only_matching=True,
+        )
+        assert [d.display_name for d in by_name] == ["Illya"]
+    finally:
+        svc.close()
