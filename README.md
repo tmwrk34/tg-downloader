@@ -1,6 +1,60 @@
 # tg-downloader
 
-All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Munito AI**, **Mem0 + Qdrant**, **SearXNG**, **Microsoft Edge Neural TTS**, a pure-Python **2.5D LivLiv** animated avatar renderer, and an isolated **Python + Sculta 3D** sandbox — tuned to run cleanly on a Raspberry Pi via Docker Compose.
+All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp** (+ **Deno** EJS & **curl_cffi**), **Munito AI** (LLM, Vision, STT), **Mem0 + Qdrant**, **SearXNG**, **Shazam**, **Microsoft Edge Neural TTS**, a pure-Python **2.5D LivLiv** animated avatar renderer, an isolated **Python + Sculta 3D** sandbox, and a **Texas Hold'em Telegram Mini App** — tuned to run cleanly on a Raspberry Pi 5 via Docker Compose.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Clients["Telegram Clients"]
+        TG["Telegram Groups & DMs"]
+        TWA["Telegram Mini App (Poker WebView)"]
+    end
+
+    subgraph Host["Raspberry Pi 5 Host"]
+        NGX["Nginx Reverse Proxy\npoker.chipilab.space (TLS / WSS)"]
+    end
+
+    subgraph Compose["Docker Compose Stack"]
+        subgraph Bot["tg-downloader (Python 3.13, appuser 1000)"]
+            MW["WhitelistMiddleware\n(Chat Whitelist + Poker DM Deeplink)"]
+            RTR["aiogram 3 Routers\n(base, ai*, downloader*, games, dice, quote, chatter)"]
+            SVC["Domain Services\nMunito AI • Memory/Mem0 • Downloader • TTS/LivLiv\nSubscriptions • Shazam • Quotes • Poker Engine"]
+            WEB["GamesWebServer (aiohttp :8080)\nREST + WebSockets + Static Mini App"]
+            MW --> RTR --> SVC
+            WEB --> SVC
+        end
+
+        TAPI["telegram-bot-api (2GB Local Mode)\nShared bot_api_data volume"]
+        SX["SearXNG (:8080)\nSelf-hosted Web & Image Search"]
+        SBX["python-sandbox (:8090)\nIsolated internal:true network\nPython 3.13 + Rust Sculta 3D"]
+    end
+
+    subgraph Storage["Persistent Storage (./data)"]
+        SQL["SQLite WAL Databases\n(cache, dl_extras, memory, chatter, ai)"]
+        QD["Embedded Qdrant\n(Mem0 Vector Store)"]
+        CK["Netscape cookies.txt\n(Unified per-domain merge)"]
+    end
+
+    subgraph External["External APIs & Media Sources"]
+        MUN["Munito AI API\n(LLM, Vision, STT, Translation)"]
+        EDGE["Microsoft Edge Neural TTS"]
+        MEDIA["YouTube, TikTok, Instagram, X,\nReddit, Pinterest, SoundCloud, etc."]
+    end
+
+    TG <-->|"Bot API (up to 2GB)"| TAPI <--> Bot
+    TWA <-->|"HTTPS / WSS"| NGX -->|"127.0.0.1:8088"| WEB
+    SVC <--> SX
+    SVC <-->|"No egress / read-only"| SBX
+    SVC <--> SQL
+    SVC <--> QD
+    SVC <--> CK
+    SVC <--> MUN
+    SVC <--> EDGE
+    SVC <--> MEDIA
+```
 
 ---
 
@@ -37,10 +91,15 @@ All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Muni
 - **`run_python`**: Python 3.13 with `numpy`, `pillow`, `matplotlib`, and the `sculta` CLI. Any new `.png`/`.jpg`/`.gif` saved during execution is automatically sent to Telegram (GIFs play as looping animations).
 - **`sculta_spec` & `generate_3d_model`**: Native ~1.7 MB Rust **Sculta** CAD engine (`wrong-nebula/sculta`, formerly Forma) — compiles `.sculta` scripts into `.stl`, `.glb`, `.obj`, `.step`, or `.3mf` files, renders a 4-view studio PNG preview (no GPU required), and generates optional SVG blueprints.
 
-### 🎬 Media Downloader & 2GB Uploads
-- **Platforms**: **TikTok** (videos, shortlinks, photo slideshows + audio), **Instagram** (Reels, Posts, Carousels with Netscape cookie auth), **YouTube** (instant Shorts, quality/MP3 picker for videos), and **Pinterest** (images, videos, idea pins, `pin.it` shortlinks).
-- **2GB Mode**: Bundled local `telegram-bot-api` server lifts Telegram's 50 MB limit to **2000 MB** when `TELEGRAM_API_ID` & `TELEGRAM_API_HASH` are configured.
-- **Fast Cache & Bounded Workers**: Two-tier `file_id` cache (L1 LRU + SQLite WAL) for <200 ms redelivery, singleflight URL deduplication, and asyncio semaphores (`MAX_CONCURRENT_DOWNLOADS=2`, `MAX_CONCURRENT_TRANSCODES=1`) to protect Raspberry Pi resources.
+### 🎬 Media Downloader, Subscriptions & 2GB Uploads
+- **Platforms (16+)**: **TikTok** (videos, shortlinks, photo slideshows + audio, `curl_cffi` Chrome TLS), **Instagram** (Reels, Posts, Carousels, Stories with unified `/cookies` manager), **YouTube** (Shorts, quality/MP3 picker, `/ytclip` time-range clips, `/ytsubs` subtitles, `/ytsummary` AI recap, Deno + `yt-dlp-ejs`), **Pinterest**, **X/Twitter**, **Reddit**, **Threads**, **Bluesky**, **SoundCloud**, **Bandcamp**, **Twitch Clips**, **Streamable**, **Imgur**, **Coub**, **Vimeo**, and **Facebook Reels**.
+- **Creator Subscriptions (`/sub`, `/unsub`, `/subs_list`, AI tool `manage_subscriptions`)**: Auto-polls YouTube Atom RSS feeds and TikTok profiles (3-tier fallback: `yt-dlp` → `curl_cffi` HTML/`secUid` → TikWM API). Supports replying `/sub` to any link, short prefixes (`tt @user`, `yt @channel`), or asking `@bot подпишись`.
+- **Interactive Media Tools**: Post-download buttons (`🎵 Audio`, `🗜 Compress`, `🔁 GIF`, `📝 Transcript`), repeat-link guard, quiet auto-delete mode (`/dlsettings`), chat download stats (`/dlstats`), and inline `@bot <url>` delivery.
+- **2GB Mode & Fast Cache**: Bundled local `telegram-bot-api` server lifts Telegram's 50 MB limit to **2000 MB**; L1 LRU + SQLite WAL `file_id` cache, singleflight deduplication, and Raspberry Pi concurrency caps (`MAX_CONCURRENT_DOWNLOADS=2`, `MAX_CONCURRENT_TRANSCODES=1`).
+
+### 🎵 Shazam & 🎙 Speech-to-Text (`/shazam`, `/stt`)
+- **Shazam (`/shazam`, AI tool `identify_music`)**: Identifies music from any replied video, circle, voice, or audio file — or searches by track/lyrics and delivers MP3 audio.
+- **Speech-to-Text (`/stt [lang]`)**: Transcribes voice notes, video circles, videos, and audio via Munito STT with optional instant target-language translation (`/stt ua`, `/stt en`, `/stt ru`, etc.).
 
 ### 📜 Parchment Quote Generator (`/q`)
 - Renders 1792×2400 medieval parchment scrolls with dynamic calligraphy, normal-map paper wear, and a **3D molten wax seal** engraved from the author's avatar (or replied photo).
@@ -49,7 +108,7 @@ All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Muni
 ### 🎲 D&D Dice, 🖼 Inline Search, 🃏 Poker Mini-App & 🎭 Markov Chatterbot
 - **Dice (`/roll`, `/dmroll`, inline `@bot 2d6+3`)**: Full tabletop notation (`4d6kh3`, `2d20kl1`, Cyrillic `2д20`/`2к6п3`), natural language triggers, secret DM rolls, and crit badges.
 - **Inline Image & GIF Search**: Type `@bot img <query>` or `@bot gif <query>` in any chat to search and send images/GIFs via local SearXNG.
-- **Tavern Games (`/games`, `/poker`)**: Built-in Texas Hold'em Poker Telegram Mini-App (`services/games/`, `webapp/poker/`).
+- **Tavern Games (`/games`, `/poker`, `/poker_reset`)**: Real-time 6-max Texas Hold'em Telegram Mini App (`services/games/`, `webapp/poker/`) with Direct Link group launch, auto-sit, Ready-up system, live per-turn countdown timers, flying chips & card animations, pro raise sheet, and RU/EN language toggle.
 - **Markov Chatterbot (`/chatter`)**: Zero-CPU per-chat passive learner with configurable reply/reaction chance and cooldown.
 
 ### 🔒 Security
@@ -73,7 +132,12 @@ All-in-one self-hosted Telegram bot built with **aiogram 3**, **yt-dlp**, **Muni
 | `/q` / `/quote` `[text]` | Generate parchment quote scroll (supports `/qd`, `/qs`, `/qf`, `/qsfd -`) |
 | `/roll` / `/dmroll` `[expr]` | Public or secret tabletop RPG dice rolls |
 | `@bot img\|gif <query>` | Inline image and GIF search via SearXNG |
-| `/games` / `/poker` | Launch Tavern Games Hub & Texas Hold'em Poker Mini-App |
+| `/shazam` `[query]` | Identify song from replied media or search & download MP3 |
+| `/stt` `[lang]` | Transcribe replied voice/circle/video/audio (optional target language, e.g. `/stt ua`) |
+| `/sub` / `/unsub` / `/subs_list` | Subscribe chat to YouTube/TikTok creators (reply to link or pass handle/URL) |
+| `/ytclip` / `/ytsubs` / `/ytsummary` | Download YouTube time-range clip, extract subtitles, or generate AI recap |
+| `/dlstats` / `/dlsettings` / `/cookies` | Download statistics, quiet/repeat settings, and unified Netscape cookies manager |
+| `/games` / `/poker` / `/poker_reset` | Launch Texas Hold'em Poker Mini App or reset stuck room (admin) |
 | `/chatter` | Configure Markov chatterbot per chat |
 | `/help` / `/ping` / `/id` | Manual, latency check, and chat ID lookup |
 
@@ -99,7 +163,7 @@ tg-downloader/
 │                           # cache, worker, dice, chatter, quote_generator, games
 ├── webapp/poker/           # Texas Hold'em Telegram Mini-App frontend
 ├── filters/ middlewares/ utils/
-└── tests/                  # pytest async test suite (287+ tests)
+└── tests/                  # pytest async test suite (339+ tests)
 ```
 
 For deeper architecture notes, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -144,6 +208,8 @@ uv run python bot.py
 | `SEARXNG_URL` | `http://searxng:8080` | Self-hosted SearXNG endpoint |
 | `PYTHON_SANDBOX_URL` | `http://python-sandbox:8090` | Isolated Python + Sculta 3D sandbox endpoint |
 | `MEM0_ENABLED` / `MEM0_QDRANT_PATH` | `true` / `./data/qdrant` | Local Mem0 + embedded Qdrant storage |
+| `WEBAPP_PUBLIC_URL` / `WEBAPP_SHORT_NAME` | — | Public HTTPS URL & BotFather Direct Link short name for the Poker Mini App |
+| `LOG_CHAT_IDS` / `ALERT_CHAT_ID` | — | Optional per-chat conversation logger & admin alert chat ID |
 
 ---
 
