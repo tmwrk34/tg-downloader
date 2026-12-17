@@ -1,6 +1,7 @@
 """
-aiohttp Web & WebSocket server for Telegram Mini Apps (TWA) Tavern Games.
-Serves static WebApp files and streams real-time poker game state updates over WebSockets.
+aiohttp Web & WebSocket server for Telegram Mini Apps (TWA) Tavern Casino & Games.
+Serves the Casino Hub (Texas Hold'em Poker Lobby + Tables, European Roulette, Leaderboard)
+and manages shared SQLite WAL credits with Daily Payday.
 """
 
 from __future__ import annotations
@@ -12,14 +13,22 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from services.games.auth import validate_telegram_init_data
-from services.games.manager import games_manager
+from services.games.auth import ValidatedWebUser, validate_telegram_init_data
+from services.games.economy import CasinoEconomyService
+from services.games.manager import PokerRoomMeta, games_manager
 from services.games.poker.engine import PokerTable
 from services.games.poker.evaluator import evaluate_hand
+from services.games.roulette import (
+    EUROPEAN_WHEEL_ORDER,
+    RouletteTableHistory,
+    parse_and_validate_bets,
+    spin_european_wheel,
+)
 
 logger = logging.getLogger(__name__)
 
 STATIC_WEBAPP_DIR = Path(__file__).resolve().parent.parent.parent / "webapp"
+WEBAPP_ASSET_VERSION = "8"
 
 
 class GamesWebServer:
@@ -29,19 +38,26 @@ class GamesWebServer:
         host: str = "0.0.0.0",
         port: int = 8080,
         allowed_chat_ids: set[int] | None = None,
+        economy: CasinoEconomyService | None = None,
     ) -> None:
         self.bot_token = bot_token
         self.host = host
         self.port = port
         self.allowed_chat_ids = set(allowed_chat_ids) if allowed_chat_ids else None
+        self.economy = economy or CasinoEconomyService()
+        self.roulette_history = RouletteTableHistory(max_items=20)
         self.app = web.Application(middlewares=[self._no_cache_middleware])
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
 
-        # chat_id -> set of active WebSocket connections
-        self._table_connections: dict[int, set[web.WebSocketResponse]] = {}
+        # room_id -> set of active WebSocket connections
+        self._table_connections: dict[str, set[web.WebSocketResponse]] = {}
         # ws -> user_id
         self._ws_user_map: dict[web.WebSocketResponse, int] = {}
+        # (room_id, user_id) -> cumulative wallet credits bought into the table
+        self._table_buyins: dict[tuple[str, int], int] = {}
+        # id(table) -> room_id lookup for broadcast_table_state
+        self._table_room_ids: dict[int, str] = {}
 
         self._setup_routes()
 
@@ -63,6 +79,12 @@ class GamesWebServer:
         self.app.router.add_get("/poker/index.html", self._handle_poker_index)
         self.app.router.add_get("/api/health", self._handle_health)
         self.app.router.add_get("/api/tables", self._handle_list_tables)
+        self.app.router.add_get("/api/casino/profile", self._handle_casino_profile)
+        self.app.router.add_get("/api/casino/leaderboard", self._handle_casino_leaderboard)
+        self.app.router.add_get("/api/poker/rooms", self._handle_list_poker_rooms)
+        self.app.router.add_post("/api/poker/rooms", self._handle_create_poker_room)
+        self.app.router.add_get("/api/roulette/history", self._handle_roulette_history)
+        self.app.router.add_post("/api/roulette/spin", self._handle_roulette_spin)
         self.app.router.add_get("/ws/poker", self._handle_poker_ws)
 
         # Serve static WebApp files without directory listing
@@ -70,13 +92,39 @@ class GamesWebServer:
         poker_webapp_dir.mkdir(parents=True, exist_ok=True)
         self.app.router.add_static("/poker", poker_webapp_dir, show_index=False)
 
+    def _auth_request(self, request: web.Request) -> ValidatedWebUser | None:
+        init_data_raw = request.query.get("init_data") or request.headers.get(
+            "X-Telegram-Init-Data", ""
+        )
+        return validate_telegram_init_data(init_data_raw, self.bot_token)
+
+    def _resolve_chat_id(self, raw_chat_id: Any, user_id: int) -> int | None:
+        if raw_chat_id is not None and str(raw_chat_id).strip():
+            try:
+                cid = int(str(raw_chat_id).strip())
+            except ValueError:
+                return None
+            if self.allowed_chat_ids is not None and cid not in self.allowed_chat_ids:
+                return None
+            return cid
+        group_ids = sorted(cid for cid in (self.allowed_chat_ids or set()) if cid < 0)
+        return group_ids[0] if group_ids else user_id
+
     async def _handle_root_redirect(self, request: web.Request) -> web.StreamResponse:
-        qs = f"?v=7&{request.query_string}" if request.query_string else "?v=7"
+        qs = (
+            f"?v={WEBAPP_ASSET_VERSION}&{request.query_string}"
+            if request.query_string
+            else f"?v={WEBAPP_ASSET_VERSION}"
+        )
         return web.HTTPFound(location=f"/poker/index.html{qs}")
 
     async def _handle_poker_index(self, request: web.Request) -> web.StreamResponse:
-        if request.query.get("v") != "7":
-            qs = f"?v=7&{request.query_string}" if request.query_string else "?v=7"
+        if request.query.get("v") != WEBAPP_ASSET_VERSION:
+            qs = (
+                f"?v={WEBAPP_ASSET_VERSION}&{request.query_string}"
+                if request.query_string
+                else f"?v={WEBAPP_ASSET_VERSION}"
+            )
             return web.HTTPFound(location=f"/poker/index.html{qs}")
         return web.FileResponse(STATIC_WEBAPP_DIR / "poker" / "index.html")
 
@@ -84,25 +132,21 @@ class GamesWebServer:
         return web.json_response({"status": "ok", "service": "tavern-games-server"})
 
     async def _handle_list_tables(self, request: web.Request) -> web.Response:
-        """Return allowed poker tables for an authenticated Telegram WebApp user."""
-        init_data_raw = request.query.get("init_data") or request.headers.get(
-            "X-Telegram-Init-Data", ""
-        )
-        validated = validate_telegram_init_data(init_data_raw, self.bot_token)
+        """Return allowed chat contexts for an authenticated Telegram WebApp user."""
+        validated = self._auth_request(request)
         if not validated:
             return web.json_response({"error": "Unauthorized"}, status=401)
 
-        # Prefer negative (group) chats from whitelist, then user's personal chat
         group_ids = sorted(cid for cid in (self.allowed_chat_ids or set()) if cid < 0)
         if not group_ids:
             group_ids = [validated.user_id]
 
         tables = []
         for idx, cid in enumerate(group_ids, 1):
-            table = games_manager.poker_tables.get(cid)
-            seated = sum(1 for s in table.seats if s is not None) if table else 0
-            label = f"Стол #{idx}" if cid < 0 else "Приватный стол"
-            tables.append({"chat_id": cid, "label": label, "seated": seated})
+            rooms = games_manager.list_poker_rooms(cid)
+            seated = sum(sum(1 for s in r.table.seats if s is not None) for r in rooms)
+            label = f"Чат #{idx}" if cid < 0 else "Приватный зал"
+            tables.append({"chat_id": cid, "label": label, "seated": seated, "rooms": len(rooms)})
 
         return web.json_response(
             {
@@ -112,12 +156,169 @@ class GamesWebServer:
             }
         )
 
+    async def _handle_casino_profile(self, request: web.Request) -> web.Response:
+        """Fetch/initialize user's shared credit wallet and apply Daily Payday if eligible."""
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        profile = await self.economy.get_or_create_profile(
+            user_id=validated.user_id,
+            display_name=validated.first_name,
+            username=validated.username,
+            chat_id=chat_id,
+        )
+        rooms = games_manager.list_poker_rooms(chat_id)
+        active_poker_players = sum(sum(1 for s in r.table.seats if s is not None) for r in rooms)
+
+        return web.json_response(
+            {
+                "profile": profile.to_dict(),
+                "chat_id": chat_id,
+                "poker_rooms_count": len(rooms),
+                "poker_players_count": active_poker_players,
+                "wheel_order": list(EUROPEAN_WHEEL_ORDER),
+            }
+        )
+
+    async def _handle_casino_leaderboard(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        entries = await self.economy.get_leaderboard(chat_id=chat_id, limit=25)
+        return web.json_response(
+            {
+                "chat_id": chat_id,
+                "leaderboard": [e.to_dict() for e in entries],
+            }
+        )
+
+    async def _handle_list_poker_rooms(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        rooms = games_manager.list_poker_rooms(chat_id)
+        return web.json_response(
+            {
+                "chat_id": chat_id,
+                "rooms": [r.to_summary_dict() for r in rooms],
+            }
+        )
+
+    async def _handle_create_poker_room(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        chat_id = self._resolve_chat_id(payload.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        name = str(payload.get("name") or "").strip()
+        try:
+            sb = int(payload.get("small_blind", 10))
+            bb = int(payload.get("big_blind", sb * 2))
+        except (TypeError, ValueError):
+            sb, bb = 10, 20
+
+        room, msg = games_manager.create_poker_room(
+            chat_id=chat_id,
+            name=name,
+            creator_name=validated.first_name,
+            small_blind=sb,
+            big_blind=bb,
+        )
+        if room is None:
+            return web.json_response({"error": msg}, status=400)
+
+        self._table_room_ids[id(room.table)] = room.room_id
+        return web.json_response({"room": room.to_summary_dict()}, status=201)
+
+    async def _handle_roulette_history(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        chat_id = self._resolve_chat_id(request.query.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        return web.json_response({"history": self.roulette_history.get(chat_id)})
+
+    async def _handle_roulette_spin(self, request: web.Request) -> web.Response:
+        validated = self._auth_request(request)
+        if not validated:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+
+        chat_id = self._resolve_chat_id(payload.get("chat_id"), validated.user_id)
+        if chat_id is None:
+            return web.json_response({"error": "Forbidden chat"}, status=403)
+
+        raw_bets = payload.get("bets")
+        bets, err = parse_and_validate_bets(raw_bets)
+        if err:
+            return web.json_response({"error": err}, status=400)
+
+        spin = spin_european_wheel(bets)
+        ok, new_balance, settle_msg = await self.economy.settle_game(
+            user_id=validated.user_id,
+            wager=spin["total_bet"],
+            payout=spin["total_payout"],
+            display_name=validated.first_name,
+            username=validated.username,
+            chat_id=chat_id,
+        )
+        if not ok:
+            return web.json_response({"error": settle_msg, "balance": new_balance}, status=400)
+
+        history = self.roulette_history.record(chat_id, spin["winning_number"])
+        return web.json_response(
+            {
+                **spin,
+                "balance": new_balance,
+                "history": history,
+            }
+        )
+
     @staticmethod
-    def _serialize_state(table: PokerTable, viewer_user_id: int | None) -> dict[str, Any]:
+    def _serialize_state(
+        table: PokerTable,
+        viewer_user_id: int | None,
+        *,
+        room_meta: PokerRoomMeta | None = None,
+        wallet_balance: int | None = None,
+    ) -> dict[str, Any]:
         state = table.to_view_dict(viewer_user_id=viewer_user_id)
         state["small_blind"] = table.config.small_blind
         state["big_blind"] = table.config.big_blind
         state["turn_timeout_seconds"] = table.config.turn_timeout_seconds
+        if room_meta is not None:
+            state["room_id"] = room_meta.room_id
+            state["room_name"] = room_meta.name
+            state["is_main_room"] = room_meta.is_main
+        if wallet_balance is not None:
+            state["wallet_balance"] = wallet_balance
         hand_rank_ru = ""
         hand_rank_en = ""
         if viewer_user_id is not None:
@@ -135,14 +336,91 @@ class GamesWebServer:
         state["viewer_hand_rank_en"] = hand_rank_en
         return state
 
+    async def refund_and_reset_table(self, chat_id: int) -> tuple[PokerTable, int]:
+        """Refund all seated players' chips to their shared wallets and reset the main table."""
+        room_id = games_manager.main_room_id(chat_id)
+        table = games_manager.get_or_create_poker_table(chat_id)
+        for p in list(table.get_occupied_seats()):
+            buyin = self._table_buyins.pop((room_id, p.user_id), p.chips)
+            await self.economy.deposit_from_table(
+                user_id=p.user_id,
+                chips_returned=p.chips,
+                session_buyin=buyin,
+                display_name=p.display_name,
+                username=p.username,
+                chat_id=chat_id,
+                played_hand=(p.chips != buyin),
+            )
+        return games_manager.reset_poker_table(chat_id)
+
+    async def _sit_with_wallet(
+        self,
+        room_id: str,
+        chat_id: int,
+        user_id: int,
+        display_name: str,
+        username: str | None,
+        table: PokerTable,
+        preferred_seat: int | None = None,
+    ) -> tuple[bool, str]:
+        if table.get_player(user_id) is not None:
+            return False, "Вы уже сидите за этим столом!"
+
+        withdrawn, _remaining = await self.economy.withdraw_for_table(
+            user_id=user_id,
+            max_amount=table.config.starting_chips,
+            display_name=display_name,
+            username=username,
+            chat_id=chat_id,
+        )
+        if withdrawn < table.config.big_blind:
+            if withdrawn > 0:
+                await self.economy.deposit_from_table(
+                    user_id=user_id,
+                    chips_returned=withdrawn,
+                    session_buyin=withdrawn,
+                    display_name=display_name,
+                    username=username,
+                    chat_id=chat_id,
+                    played_hand=False,
+                )
+            return (
+                False,
+                f"Недостаточно кредитов для входа (нужно ≥ {table.config.big_blind} 🪙). "
+                "Дождитесь ежедневного пейдея!",
+            )
+
+        ok, msg = table.sit_down(
+            user_id=user_id,
+            display_name=display_name,
+            username=username,
+            preferred_seat=preferred_seat,
+            initial_chips=withdrawn,
+        )
+        if not ok:
+            await self.economy.deposit_from_table(
+                user_id=user_id,
+                chips_returned=withdrawn,
+                session_buyin=withdrawn,
+                display_name=display_name,
+                username=username,
+                chat_id=chat_id,
+                played_hand=False,
+            )
+            return False, msg
+
+        self._table_buyins[(room_id, user_id)] = (
+            self._table_buyins.get((room_id, user_id), 0) + withdrawn
+        )
+        return True, msg
+
     async def _handle_poker_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=25.0)
         await ws.prepare(request)
 
         chat_id_raw = request.query.get("chat_id")
-        init_data_raw = request.query.get("init_data") or request.headers.get(
-            "X-Telegram-Init-Data", ""
-        )
+        room_id_raw = (request.query.get("room_id") or "").strip() or None
+        validated_user = self._auth_request(request)
 
         try:
             chat_id = int(chat_id_raw or 0)
@@ -157,7 +435,6 @@ class GamesWebServer:
             await ws.close()
             return ws
 
-        validated_user = validate_telegram_init_data(init_data_raw, self.bot_token)
         if not validated_user:
             await ws.send_json({"type": "error", "message": "Ошибка авторизации Telegram WebApp"})
             await ws.close()
@@ -167,24 +444,36 @@ class GamesWebServer:
         display_name = validated_user.first_name
         username = validated_user.username
 
+        room_meta = games_manager.get_or_create_room_for_chat(chat_id, room_id_raw)
+        room_id = room_meta.room_id
+        table = room_meta.table
+        self._table_room_ids[id(table)] = room_id
+
         # Register connection
-        if chat_id not in self._table_connections:
-            self._table_connections[chat_id] = set()
-        self._table_connections[chat_id].add(ws)
+        if room_id not in self._table_connections:
+            self._table_connections[room_id] = set()
+        self._table_connections[room_id].add(ws)
         self._ws_user_map[ws] = user_id
 
-        table = games_manager.get_or_create_poker_table(chat_id)
-        # Wire table state change broadcast
         table._on_state_change = self._broadcast_table_state
+
+        # Ensure wallet + daily payday before auto-sitting
+        profile = await self.economy.get_or_create_profile(
+            user_id=user_id,
+            display_name=display_name,
+            username=username,
+            chat_id=chat_id,
+        )
 
         # Auto-sit player at the first available seat when entering the room
         auto_sat = False
+        sit_err: str | None = None
         if table.get_player(user_id) is None:
-            auto_sat, _ = table.sit_down(
-                user_id=user_id,
-                display_name=display_name,
-                username=username,
+            auto_sat, sit_msg = await self._sit_with_wallet(
+                room_id, chat_id, user_id, display_name, username, table
             )
+            if not auto_sat and sit_msg:
+                sit_err = sit_msg
 
         if auto_sat:
             await self._broadcast_table_state(table)
@@ -192,9 +481,16 @@ class GamesWebServer:
             await ws.send_json(
                 {
                     "type": "state",
-                    "data": self._serialize_state(table, viewer_user_id=user_id),
+                    "data": self._serialize_state(
+                        table,
+                        viewer_user_id=user_id,
+                        room_meta=room_meta,
+                        wallet_balance=profile.balance,
+                    ),
                 }
             )
+            if sit_err:
+                await ws.send_json({"type": "notify", "success": False, "message": sit_err})
 
         try:
             async for msg in ws:
@@ -202,24 +498,24 @@ class GamesWebServer:
                     try:
                         data = json.loads(msg.data)
                         await self._process_ws_command(
-                            chat_id, user_id, display_name, username, table, data, ws
+                            room_id, chat_id, user_id, display_name, username, table, data, ws
                         )
                     except json.JSONDecodeError:
                         await ws.send_json({"type": "error", "message": "Невалідний JSON"})
                 elif msg.type == WSMsgType.ERROR:
                     logger.debug("WS error: %s", ws.exception())
         finally:
-            # Unregister connection
-            if chat_id in self._table_connections:
-                self._table_connections[chat_id].discard(ws)
-                if not self._table_connections[chat_id]:
-                    del self._table_connections[chat_id]
+            if room_id in self._table_connections:
+                self._table_connections[room_id].discard(ws)
+                if not self._table_connections[room_id]:
+                    del self._table_connections[room_id]
             self._ws_user_map.pop(ws, None)
 
         return ws
 
     async def _process_ws_command(
         self,
+        room_id: str,
         chat_id: int,
         user_id: int,
         display_name: str,
@@ -232,14 +528,27 @@ class GamesWebServer:
 
         if action == "sit":
             seat = data.get("seat")
-            ok, msg = table.sit_down(
-                user_id=user_id, display_name=display_name, username=username, preferred_seat=seat
+            ok, msg = await self._sit_with_wallet(
+                room_id, chat_id, user_id, display_name, username, table, preferred_seat=seat
             )
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
 
         elif action == "stand":
+            player = table.get_player(user_id)
+            chips_before = player.chips if player else 0
             ok, msg = table.stand_up(user_id=user_id)
+            if ok:
+                buyin = self._table_buyins.pop((room_id, user_id), chips_before)
+                await self.economy.deposit_from_table(
+                    user_id=user_id,
+                    chips_returned=chips_before,
+                    session_buyin=buyin,
+                    display_name=display_name,
+                    username=username,
+                    chat_id=chat_id,
+                    played_hand=(chips_before != buyin),
+                )
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
 
@@ -261,7 +570,32 @@ class GamesWebServer:
             await self._broadcast_table_state(table)
 
         elif action == "rebuy":
-            ok, msg = table.rebuy(user_id=user_id)
+            player = table.get_player(user_id)
+            if not player or player.chips > 0:
+                ok, msg = table.rebuy(user_id=user_id)
+            else:
+                withdrawn, _rem = await self.economy.withdraw_for_table(
+                    user_id=user_id,
+                    max_amount=table.config.starting_chips,
+                    display_name=display_name,
+                    username=username,
+                    chat_id=chat_id,
+                )
+                ok, msg = table.rebuy(user_id=user_id, amount=withdrawn)
+                if ok:
+                    self._table_buyins[(room_id, user_id)] = (
+                        self._table_buyins.get((room_id, user_id), 0) + withdrawn
+                    )
+                elif withdrawn > 0:
+                    await self.economy.deposit_from_table(
+                        user_id=user_id,
+                        chips_returned=withdrawn,
+                        session_buyin=withdrawn,
+                        display_name=display_name,
+                        username=username,
+                        chat_id=chat_id,
+                        played_hand=False,
+                    )
             await ws.send_json({"type": "notify", "success": ok, "message": msg})
             await self._broadcast_table_state(table)
 
@@ -271,18 +605,35 @@ class GamesWebServer:
 
     async def _broadcast_table_state(self, table: PokerTable) -> None:
         """Broadcast state updates to all active WebApp clients with their individual hole cards."""
-        chat_id = table.chat_id
-        connections = self._table_connections.get(chat_id, set())
+        room_id = self._table_room_ids.get(id(table)) or games_manager.main_room_id(table.chat_id)
+        room_meta = games_manager.get_poker_room(room_id)
+        connections = self._table_connections.get(room_id, set())
         if not connections:
             return
 
         dead_connections = set()
-        for ws in connections:
+        for ws in list(connections):
             if ws.closed:
                 dead_connections.add(ws)
                 continue
             viewer_uid = self._ws_user_map.get(ws)
-            state_dict = self._serialize_state(table, viewer_user_id=viewer_uid)
+            wallet_bal: int | None = None
+            if viewer_uid is not None:
+                try:
+                    prof = await self.economy.get_or_create_profile(
+                        user_id=viewer_uid,
+                        display_name="",
+                        chat_id=table.chat_id,
+                    )
+                    wallet_bal = prof.balance
+                except Exception:
+                    wallet_bal = None
+            state_dict = self._serialize_state(
+                table,
+                viewer_user_id=viewer_uid,
+                room_meta=room_meta,
+                wallet_balance=wallet_bal,
+            )
             try:
                 await ws.send_json({"type": "state", "data": state_dict})
             except Exception as e:
@@ -298,9 +649,15 @@ class GamesWebServer:
         await self._runner.setup()
         self._site = web.TCPSite(self._runner, self.host, self.port)
         await self._site.start()
-        logger.info("Tavern Games WebApp Server running on http://%s:%s", self.host, self.port)
+        logger.info("Tavern Games WebApp Server running on http://%s:%d", self.host, self.port)
 
     async def stop(self) -> None:
+        for conns in list(self._table_connections.values()):
+            for ws in list(conns):
+                await ws.close()
+        self._table_connections.clear()
+        self._ws_user_map.clear()
         if self._runner:
             await self._runner.cleanup()
-            logger.info("Tavern Games WebApp Server stopped.")
+        self.economy.close()
+        logger.info("Tavern Games WebApp Server stopped.")

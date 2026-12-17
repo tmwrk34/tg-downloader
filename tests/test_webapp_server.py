@@ -54,13 +54,13 @@ async def test_games_and_poker_handlers():
         # 1. /games
         await games_hub_handler(msg, fake_bot)
         mock_reply.assert_called_once()
-        assert "Ігрова Зала Таверни" in mock_reply.call_args[0][0]
+        assert "Казино Таверны" in mock_reply.call_args[0][0]
 
         # 2. /poker
         mock_reply.reset_mock()
         await poker_table_handler(msg, fake_bot)
         mock_reply.assert_called_once()
-        assert "Покерный стол Таверны" in mock_reply.call_args[0][0]
+        assert "Покер Таверны" in mock_reply.call_args[0][0]
 
 
 @pytest.mark.asyncio
@@ -108,8 +108,15 @@ async def test_whitelist_allows_poker_deeplink_only():
 
 @pytest.mark.asyncio
 async def test_poker_ws_auto_sit_and_ready(monkeypatch):
+    from services.games.economy import CasinoEconomyService
+
     monkeypatch.setenv("WEBAPP_DEV_MODE", "1")
-    server = GamesWebServer(bot_token="test_token", host="127.0.0.1", port=8091)
+    server = GamesWebServer(
+        bot_token="test_token",
+        host="127.0.0.1",
+        port=8091,
+        economy=CasinoEconomyService(db_path=":memory:"),
+    )
     await server.start()
 
     try:

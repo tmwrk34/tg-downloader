@@ -1,6 +1,6 @@
 """
-Telegram Bot handlers for Tavern Games Hub & Texas Hold'em Mini App.
-Provides /games hub, /poker Mini App launcher, and admin /poker_reset.
+Telegram Bot handlers for Tavern Casino Hub, Texas Hold'em Poker, and European Roulette Mini App.
+Provides `/games` / `/casino`, `/poker`, `/roulette`, and admin `/poker_reset`.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from utils.responses import safe_reply
 logger = logging.getLogger(__name__)
 
 games_router = Router(name="games")
+WEBAPP_ASSET_VERSION = "8"
 
 
 def _get_webapp_public_url() -> str | None:
@@ -50,10 +51,48 @@ async def _resolve_bot_username(active_bot: Bot) -> str | None:
 def _build_poker_invite_html(*, is_private: bool = False, has_direct_app: bool = False) -> str:
     if is_private or has_direct_app:
         return (
-            "🃏 <b>Покерный стол Таверны</b>\n"
-            "Нажми кнопку ниже, чтобы открыть комнату и сесть за стол:"
+            "🃏 <b>Покер Таверны</b>\n"
+            "Нажми кнопку ниже, чтобы выбрать комнату или создать отдельный стол:"
         )
-    return "🃏 <b>Покерный стол Таверны</b>\nНажми кнопку ниже, чтобы открыть стол через бота:"
+    return "🃏 <b>Покер Таверны</b>\nНажми кнопку ниже, чтобы открыть комнаты через бота:"
+
+
+def _build_casino_keyboard(
+    chat_id: int,
+    bot_username: str | None = None,
+    *,
+    mode: str = "hub",
+    is_private: bool = False,
+) -> InlineKeyboardMarkup:
+    public_url = _get_webapp_public_url()
+    short_name = _get_webapp_short_name()
+    rows: list[list[InlineKeyboardButton]] = []
+
+    labels = {
+        "hub": ("🎰 Открыть Казино Таверны", "🎰 Открыть казино в боте"),
+        "poker": ("🃏 Открыть покер", "🃏 Открыть покер в боте"),
+        "roulette": ("🎡 Открыть рулетку", "🎡 Открыть рулетку в боте"),
+    }
+    direct_label, dm_label = labels.get(mode, labels["hub"])
+    start_prefix = {"hub": "casino_", "poker": "poker_", "roulette": "roulette_"}.get(
+        mode, "casino_"
+    )
+    startapp_param = f"{mode}_chat_{chat_id}" if mode != "hub" else f"chat_{chat_id}"
+
+    if public_url and (is_private or chat_id > 0):
+        webapp_url = (
+            f"{public_url.rstrip('/')}/poker/index.html"
+            f"?v={WEBAPP_ASSET_VERSION}&mode={mode}&chat_id={chat_id}"
+        )
+        rows.append([InlineKeyboardButton(text=direct_label, web_app=WebAppInfo(url=webapp_url))])
+    elif bot_username and short_name:
+        direct_url = f"https://t.me/{bot_username}/{short_name}?startapp={startapp_param}"
+        rows.append([InlineKeyboardButton(text=direct_label, url=direct_url)])
+    elif bot_username:
+        deep_link = f"https://t.me/{bot_username}?start={start_prefix}{chat_id}"
+        rows.append([InlineKeyboardButton(text=dm_label, url=deep_link)])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _build_poker_keyboard(
@@ -62,51 +101,43 @@ def _build_poker_keyboard(
     *,
     is_private: bool = False,
 ) -> InlineKeyboardMarkup:
-    public_url = _get_webapp_public_url()
-    short_name = _get_webapp_short_name()
-    rows: list[list[InlineKeyboardButton]] = []
-
-    # 1. Private chats support inline `web_app` buttons directly.
-    # 2. Group chats support Direct Link Mini Apps (`t.me/<bot>/<short_name>?startapp=chat_<id>`)
-    #    which open the Mini App right over the group chat without going to DM.
-    # 3. Fallback without BotFather short_name: deep-link to DM `/start poker_<id>`.
-    if public_url and (is_private or chat_id > 0):
-        webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=7&chat_id={chat_id}"
-        rows.append(
-            [InlineKeyboardButton(text="🃏 Открыть стол", web_app=WebAppInfo(url=webapp_url))]
-        )
-    elif bot_username and short_name:
-        direct_url = f"https://t.me/{bot_username}/{short_name}?startapp=chat_{chat_id}"
-        rows.append([InlineKeyboardButton(text="🃏 Открыть стол", url=direct_url)])
-    elif bot_username:
-        deep_link = f"https://t.me/{bot_username}?start=poker_{chat_id}"
-        rows.append([InlineKeyboardButton(text="🃏 Открыть покер в боте", url=deep_link)])
-
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return _build_casino_keyboard(chat_id, bot_username, mode="poker", is_private=is_private)
 
 
-@games_router.message(Command("games", "game", "ігри", "таверна"))
+@games_router.message(Command("games", "game", "casino", "казино", "игры", "ігри", "таверна"))
 async def games_hub_handler(message: Message, bot: Bot) -> None:
-    """Tavern Games hub menu."""
+    """Tavern Casino Hub launcher (Poker, European Roulette, Shared Credits & Leaderboard)."""
+    chat_id = message.chat.id
+    games_manager.get_or_create_poker_table(chat_id)
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="hub", is_private=is_private)
+
     text = (
-        "🎲 <b>Ігрова Зала Таверни</b>\n\n"
-        "Ласкаво просимо до гральної кімнати! Тут шумить ель, дзвенять монети та чути шелест колоди карт.\n\n"
-        "<b>Доступні розваги:</b>\n"
-        "• 🃏 <b>Техаський Холдем:</b> Мультиплеєрний стіл на 6 гравців з WebApp графікою або попапами прямо в чаті!\n"
-        "• 🎲 <b>Тавернні Кості:</b> Кидки кубиків D&D та перевірки на удачу (<code>/roll 2d20</code>)\n\n"
-        "Оберіть гру або введіть команду <code>/poker</code> для негайного старту роздачі!"
-    )
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🃏 Запустити Техаський Холдем",
-                    callback_data=f"games:launch_poker:{message.chat.id}",
-                )
-            ],
-        ]
+        "🎰 <b>Казино Таверны</b>\n\n"
+        "Общий кошелёк кредитов, ежедневный пейдей (пополнение до 1000 🪙, если баланс ниже) "
+        "и рейтинг игроков!\n\n"
+        "• 🃏 <b>Техасский Холдем:</b> общий и отдельные столы (<code>/poker</code>)\n"
+        "• 🎡 <b>Европейская Рулетка:</b> 0–36, сплит, стрит, каре, дюжины (<code>/roulette</code>)\n"
+        "• 🎲 <b>Тавернные кости:</b> броски в чате (<code>/roll 2d20</code>)"
     )
     await safe_reply(message, text, reply_markup=kb, parse_mode="HTML")
+
+
+@games_router.message(Command("roulette", "рулетка"))
+async def roulette_handler(message: Message, bot: Bot) -> None:
+    """Launch European Roulette Mini App directly."""
+    chat_id = message.chat.id
+    bot_username = await _resolve_bot_username(bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="roulette", is_private=is_private)
+    await safe_reply(
+        message,
+        "🎡 <b>Европейская рулетка (0–36)</b>\n"
+        "Прямые 35:1, сплит 17:1, стрит 11:1, каре 8:1, дюжины и внешние ставки:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
 
 
 _RESET_SUBCOMMANDS = {"reset", "clear", "сброс", "скинути", "очистити", "очистить"}
@@ -129,7 +160,11 @@ async def _perform_poker_reset(
         return
 
     chat_id = message.chat.id
-    table, removed = games_manager.reset_poker_table(chat_id)
+    web_server = getattr(bot, "games_web_server", None)
+    if web_server and hasattr(web_server, "refund_and_reset_table"):
+        table, removed = await web_server.refund_and_reset_table(chat_id)
+    else:
+        table, removed = games_manager.reset_poker_table(chat_id)
     await _broadcast_poker_state(table)
 
     bot_username = await _resolve_bot_username(active_bot)
@@ -152,7 +187,7 @@ async def poker_reset_handler(message: Message, bot: Bot, is_admin: bool = False
 
 @games_router.message(Command("poker", "холдем", "покер"))
 async def poker_table_handler(message: Message, bot: Bot, is_admin: bool = False) -> None:
-    """Open or create a poker table in this chat (or reset via `/poker reset` for admins)."""
+    """Open Poker Room Lobby in this chat (or reset via `/poker reset` for admins)."""
     raw_parts = (message.text or "").strip().split(maxsplit=1)
     if len(raw_parts) > 1 and raw_parts[1].strip().lower() in _RESET_SUBCOMMANDS:
         await _perform_poker_reset(message, bot, is_admin=is_admin)

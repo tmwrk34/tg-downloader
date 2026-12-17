@@ -1,8 +1,13 @@
-// RU / EN localization dictionary & UI helpers for Poker Mini App (v7)
+// RU / EN localization dictionary & UI helpers for Tavern Casino Mini App (v8)
 
 export const I18N = {
     ru: {
         brand: "Холдем",
+        casinoBrand: "Казино Таверны",
+        pokerLobbyBrand: "Покер • Комнаты",
+        rouletteBrand: "Европейская рулетка",
+        backToHub: "← Хаб",
+        backToLobby: "← Столы",
         pot: "Банк",
         connecting: "Соединение…",
         online: "Онлайн",
@@ -11,13 +16,61 @@ export const I18N = {
         tgOnly: "Только Telegram",
         noTable: "Нет стола",
         error: "Ошибка",
-        openViaTg: "Открой стол через /poker в Telegram",
+        openViaTg: "Открой казино через /games или /poker в Telegram",
         noChat: "Не удалось определить чат",
         waitingPlayers: "Ожидание игроков…",
         tapReady: "Нажми «Готово», чтобы начать раздачу",
         sit: "Сесть",
         readyBadge: "✓ Готов",
-        stack: (n) => `Твой стек: ${n} 🪙`,
+        stack: (n) => `Стек: ${n} 🪙`,
+        walletLabel: "Баланс",
+        paydayCountdown: (tStr) => `Пейдей через ${tStr}`,
+        paydayRule: (min) => `Если < ${min} 🪙 — пополнение раз в день`,
+        paydayToast: (amt, min) => `🎁 Ежедневный пейдей! +${amt} 🪙 (баланс ${min} 🪙)`,
+        chooseMode: "Выберите игру",
+        modePokerTitle: "Техасский Холдем",
+        modePokerDesc: "6-max столы, отдельные комнаты, блайнды и таймер",
+        modeRouletteTitle: "Европейская Рулетка",
+        modeRouletteDesc: "0–36 • Прямые 35:1, сплит, стрит, каре, дюжины",
+        playBtn: "Играть →",
+        leaderboardTitle: "🏆 Рейтинг игроков",
+        leaderboardEmpty: "Пока нет сыгранных партий — стань первым!",
+        lbEarned: "Заработано",
+        lbBalance: "Баланс",
+        lbGames: (n) => `${n} игр`,
+        pokerRoomsTitle: "Выберите стол",
+        createRoomTitle: "Создать отдельный стол",
+        roomNamePlaceholder: "Название стола (напр. VIP 1 на 1)",
+        createRoomBtn: "＋ Создать и войти",
+        joinRoomBtn: "Войти",
+        mainRoomBadge: "Основной",
+        customRoomBadge: "Отдельный",
+        seatsCount: (s, m) => `${s}/${m} мест`,
+        // Roulette
+        rlBetModeStraight: "Число 35:1",
+        rlBetModeSplit: "Сплит 17:1",
+        rlBetModeStreet: "Стрит 11:1",
+        rlBetModeCorner: "Каре 8:1",
+        rlSplitHint: (n) => `Выбрано ${n} — тапни соседнее число для сплита`,
+        rlTotalBet: "Ставка",
+        rlSpin: "КРУТИТЬ",
+        rlSpinning: "КРУТИТСЯ…",
+        rlUndo: "Отмена",
+        rlClear: "Сброс",
+        rlRebet: "Повтор",
+        rlDouble: "2×",
+        rlZero: "ЗЕРО",
+        rlRed: "КРАСНОЕ",
+        rlBlack: "ЧЁРНОЕ",
+        rlEven: "ЧЁТ",
+        rlOdd: "НЕЧЁТ",
+        rlWinToast: (num, pay, net) =>
+            `🎉 Выпало ${num}! Выплата ${pay} 🪙 (${net >= 0 ? "+" : ""}${net})`,
+        rlLoseToast: (num, bet) => `Выпало ${num}. Ставка −${bet} 🪙`,
+        rlNoBets: "Поставьте хотя бы одну фишку на стол",
+        rlNoFunds: "Недостаточно кредитов! Дождитесь ежедневного пейдея",
+        rlHistoryEmpty: "История спинов пуста",
+        // Poker actions
         btnReady: (r, tot) => `✓ Готово (${r}/${tot})`,
         btnReadyActive: (r, tot) => `Готов ✓ (${r}/${tot})`,
         btnRebuy: "+ Ребай",
@@ -41,6 +94,11 @@ export const I18N = {
     },
     en: {
         brand: "Hold'em",
+        casinoBrand: "Tavern Casino",
+        pokerLobbyBrand: "Poker • Rooms",
+        rouletteBrand: "European Roulette",
+        backToHub: "← Hub",
+        backToLobby: "← Rooms",
         pot: "Pot",
         connecting: "Connecting…",
         online: "Online",
@@ -49,13 +107,61 @@ export const I18N = {
         tgOnly: "Telegram only",
         noTable: "No table",
         error: "Error",
-        openViaTg: "Open the table via /poker in Telegram",
+        openViaTg: "Open Casino via /games or /poker in Telegram",
         noChat: "Could not resolve chat",
         waitingPlayers: "Waiting for players…",
         tapReady: "Tap «Ready» to start the hand",
         sit: "Sit",
         readyBadge: "✓ Ready",
-        stack: (n) => `Your stack: ${n} 🪙`,
+        stack: (n) => `Stack: ${n} 🪙`,
+        walletLabel: "Balance",
+        paydayCountdown: (tStr) => `Payday in ${tStr}`,
+        paydayRule: (min) => `If < ${min} 🪙 — daily top-up`,
+        paydayToast: (amt, min) => `🎁 Daily Payday! +${amt} 🪙 (balance ${min} 🪙)`,
+        chooseMode: "Choose a Game",
+        modePokerTitle: "Texas Hold'em",
+        modePokerDesc: "6-max tables, separate rooms, blinds & turn timer",
+        modeRouletteTitle: "European Roulette",
+        modeRouletteDesc: "0–36 • Straight 35:1, Split, Street, Corner, Dozens",
+        playBtn: "Play →",
+        leaderboardTitle: "🏆 Leaderboard",
+        leaderboardEmpty: "No games played yet — be the first!",
+        lbEarned: "Earned",
+        lbBalance: "Balance",
+        lbGames: (n) => `${n} games`,
+        pokerRoomsTitle: "Select a Table",
+        createRoomTitle: "Create Separate Table",
+        roomNamePlaceholder: "Table name (e.g. VIP 1v1)",
+        createRoomBtn: "＋ Create & Join",
+        joinRoomBtn: "Join",
+        mainRoomBadge: "Main",
+        customRoomBadge: "Private",
+        seatsCount: (s, m) => `${s}/${m} seats`,
+        // Roulette
+        rlBetModeStraight: "Straight 35:1",
+        rlBetModeSplit: "Split 17:1",
+        rlBetModeStreet: "Street 11:1",
+        rlBetModeCorner: "Corner 8:1",
+        rlSplitHint: (n) => `Selected ${n} — tap an adjacent number for Split`,
+        rlTotalBet: "Bet",
+        rlSpin: "SPIN",
+        rlSpinning: "SPINNING…",
+        rlUndo: "Undo",
+        rlClear: "Clear",
+        rlRebet: "Rebet",
+        rlDouble: "2×",
+        rlZero: "ZERO",
+        rlRed: "RED",
+        rlBlack: "BLACK",
+        rlEven: "EVEN",
+        rlOdd: "ODD",
+        rlWinToast: (num, pay, net) =>
+            `🎉 Landed on ${num}! Paid ${pay} 🪙 (${net >= 0 ? "+" : ""}${net})`,
+        rlLoseToast: (num, bet) => `Landed on ${num}. Bet −${bet} 🪙`,
+        rlNoBets: "Place at least one chip on the table",
+        rlNoFunds: "Not enough credits! Wait for daily payday",
+        rlHistoryEmpty: "No spins yet",
+        // Poker actions
         btnReady: (r, tot) => `✓ Ready (${r}/${tot})`,
         btnReadyActive: (r, tot) => `Ready ✓ (${r}/${tot})`,
         btnRebuy: "+ Rebuy",
@@ -114,14 +220,38 @@ export function setStatusBadge(keyOrText, cls) {
 
 export function applyStaticTranslations(onAfterApply) {
     document.documentElement.lang = currentLang;
-    const toggleBtn = document.getElementById("lang-toggle");
-    if (toggleBtn) toggleBtn.textContent = currentLang.toUpperCase();
+    document.querySelectorAll(".lang-toggle").forEach((btn) => {
+        btn.textContent = currentLang.toUpperCase();
+    });
 
     const setText = (id, text) => {
         const el = document.getElementById(id);
         if (el) el.textContent = text;
     };
-    setText("brand-title", t("brand"));
+
+    // Casino Hub
+    setText("hub-brand-title", t("casinoBrand"));
+    setText("hub-wallet-label", t("walletLabel"));
+    setText("hub-modes-title", t("chooseMode"));
+    setText("mode-poker-title", t("modePokerTitle"));
+    setText("mode-poker-desc", t("modePokerDesc"));
+    setText("mode-poker-cta", t("playBtn"));
+    setText("mode-roulette-title", t("modeRouletteTitle"));
+    setText("mode-roulette-desc", t("modeRouletteDesc"));
+    setText("mode-roulette-cta", t("playBtn"));
+    setText("hub-leaderboard-title", t("leaderboardTitle"));
+
+    // Poker Lobby
+    setText("lobby-brand-title", t("pokerLobbyBrand"));
+    setText("lobby-back-btn", t("backToHub"));
+    setText("lobby-rooms-title", t("pokerRoomsTitle"));
+    setText("lobby-create-title", t("createRoomTitle"));
+    setText("lobby-create-btn", t("createRoomBtn"));
+    const roomInput = document.getElementById("new-room-name");
+    if (roomInput) roomInput.placeholder = t("roomNamePlaceholder");
+
+    // Poker Table
+    setText("poker-back-btn", t("backToLobby"));
     setText("pot-label", t("pot"));
     setText("btn-fold", t("btnFold"));
     setText("btn-check", t("btnCheck"));
@@ -130,6 +260,23 @@ export function applyStaticTranslations(onAfterApply) {
     setText("btn-raise-cancel", t("cancel"));
     setText("btn-rebuy", t("btnRebuy"));
     setText("btn-stand", t("btnStand"));
+
+    // Roulette
+    setText("rl-brand-title", t("rouletteBrand"));
+    setText("rl-back-btn", t("backToHub"));
+    setText("rl-mode-straight", t("rlBetModeStraight"));
+    setText("rl-mode-split", t("rlBetModeSplit"));
+    setText("rl-mode-street", t("rlBetModeStreet"));
+    setText("rl-mode-corner", t("rlBetModeCorner"));
+    setText("rl-total-label", t("rlTotalBet"));
+    setText("rl-btn-undo", t("rlUndo"));
+    setText("rl-btn-clear", t("rlClear"));
+    setText("rl-btn-rebet", t("rlRebet"));
+    setText("rl-btn-double", t("rlDouble"));
+    setText("rl-out-even", t("rlEven"));
+    setText("rl-out-odd", t("rlOdd"));
+    setText("rl-out-red", t("rlRed"));
+    setText("rl-out-black", t("rlBlack"));
 
     setStatusBadge(lastStatusKey, lastStatusCls);
     if (typeof onAfterApply === "function") {

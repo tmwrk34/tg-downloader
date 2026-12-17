@@ -3,156 +3,394 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Tavern • Texas Hold'em</title>
+    <title>Tavern Casino • Poker & Roulette</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
     <div id="app">
-        <!-- Top Bar -->
-        <header class="topbar">
-            <div class="topbar-left">
-                <span class="brand-suit">♠</span>
-                <span id="brand-title" class="brand-title">Холдем</span>
-                <select id="table-select" class="table-select hidden" onchange="handleTableSwitch(this.value)"></select>
-            </div>
-            <div class="topbar-right">
-                <button id="lang-toggle" class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
-                <span id="blind-info" class="meta-pill">10 / 20</span>
-                <span id="connection-status" class="conn-pill">
-                    <span class="conn-dot"></span>
-                    <span class="conn-label">Соединение…</span>
-                </span>
-            </div>
-        </header>
-
-        <!-- Floating Toast -->
+        <!-- Global Floating Toast -->
         <div id="notice-banner" class="toast hidden"></div>
 
-        <!-- Poker Table Arena -->
-        <main class="arena">
-            <div class="table-rail">
-                <div class="table-felt">
-                    <div class="felt-ring"></div>
-                    <div class="felt-watermark" aria-hidden="true">♠ ♥ ♣ ♦</div>
-                    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
-                    <div id="stage-banner" class="stage-banner hidden"></div>
-                    <div id="winner-banner" class="winner-banner hidden"></div>
+        <!-- =============================================================== -->
+        <!-- VIEW 1: CASINO HUB (Welcome Page, Shared Credits, Modes, Rating) -->
+        <!-- =============================================================== -->
+        <section id="view-hub" class="view-screen">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <span class="brand-suit">♛</span>
+                    <span id="hub-brand-title" class="brand-title">Казино Таверны</span>
+                </div>
+                <div class="topbar-right">
+                    <button class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                </div>
+            </header>
 
-                    <!-- Center: Pot, Community Cards & Live Action -->
-                    <div class="board-center">
-                        <div id="pot-pill" class="pot-pill">
-                            <span class="pot-coin">●</span>
-                            <span id="pot-label" class="pot-label">Банк</span>
-                            <strong id="pot-amount">0</strong>
+            <div class="scroll-body">
+                <!-- Shared Wallet & Daily Payday Card -->
+                <div class="wallet-hero">
+                    <div class="wallet-hero-top">
+                        <div>
+                            <div id="hub-wallet-label" class="wallet-eyebrow">Баланс</div>
+                            <div class="wallet-big">
+                                <span class="wallet-coin-icon">🪙</span>
+                                <span class="wallet-amount">1 000</span>
+                            </div>
                         </div>
-                        <div id="community-cards" class="board-cards">
-                            <div class="card-slot empty"></div>
-                            <div class="card-slot empty"></div>
-                            <div class="card-slot empty"></div>
-                            <div class="card-slot empty"></div>
-                            <div class="card-slot empty"></div>
+                        <div class="wallet-profit-box">
+                            <span id="hub-my-profit" class="hub-stat-val pos">+0 🪙</span>
                         </div>
-                        <div id="action-summary" class="action-feed">Ожидание игроков…</div>
                     </div>
-
-                    <!-- 6 Oval Table Seats -->
-                    <div id="seat-0" class="seat seat-pos-0 empty" onclick="handleSeatClick(0)"></div>
-                    <div id="seat-1" class="seat seat-pos-1 empty" onclick="handleSeatClick(1)"></div>
-                    <div id="seat-2" class="seat seat-pos-2 empty" onclick="handleSeatClick(2)"></div>
-                    <div id="seat-3" class="seat seat-pos-3 empty" onclick="handleSeatClick(3)"></div>
-                    <div id="seat-4" class="seat seat-pos-4 empty" onclick="handleSeatClick(4)"></div>
-                    <div id="seat-5" class="seat seat-pos-5 empty" onclick="handleSeatClick(5)"></div>
-                </div>
-            </div>
-        </main>
-
-        <!-- Bottom Player Dock -->
-        <footer class="dock">
-            <div class="dock-hand">
-                <div id="my-cards" class="my-cards">
-                    <div class="playing-card card-back"></div>
-                    <div class="playing-card card-back"></div>
-                </div>
-                <div class="hand-meta">
-                    <div id="hand-rank-badge" class="rank-pill hidden"></div>
-                    <div id="my-stack-label" class="stack-label hidden"></div>
-                </div>
-            </div>
-
-            <!-- Pro Raise Sheet -->
-            <div id="raise-panel" class="raise-drawer hidden">
-                <div class="raise-header">
-                    <div class="raise-title-group">
-                        <span id="raise-title" class="raise-title">Рейз до</span>
-                        <span id="raise-bb-badge" class="raise-bb-badge">2 BB</span>
-                    </div>
-                    <button type="button" class="raise-close-btn" onclick="closeRaisePanel()" aria-label="Close">✕</button>
-                </div>
-
-                <div class="raise-stepper">
-                    <button type="button" id="btn-raise-dec" class="step-btn" onclick="stepRaise(-1)">−</button>
-                    <div class="raise-readout">
-                        <span id="raise-val" class="raise-val-num">40</span>
-                        <span class="raise-coin">🪙</span>
-                    </div>
-                    <button type="button" id="btn-raise-inc" class="step-btn" onclick="stepRaise(1)">+</button>
-                </div>
-
-                <div class="raise-slider-wrap">
-                    <input type="range" id="raise-slider" class="raise-slider" min="20" max="1000" step="10" oninput="updateRaiseDisplay()">
-                    <div class="raise-bounds">
-                        <span id="raise-min-label">20</span>
-                        <span id="raise-max-label">1000</span>
+                    <div class="payday-strip">
+                        <span class="payday-icon">🎁</span>
+                        <div class="payday-text">
+                            <div id="hub-payday-timer" class="payday-timer">Пейдей через --:--:--</div>
+                            <div id="hub-payday-rule" class="payday-rule">Если &lt; 1000 🪙 — пополнение раз в день</div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="raise-presets">
-                    <button type="button" class="chip-btn" data-preset="min" onclick="setRaisePreset('min')">
-                        <span class="chip-label">Min</span>
-                        <span id="preset-min-val" class="chip-sub">40</span>
+                <!-- Game Mode Selector -->
+                <div class="section-head">
+                    <h2 id="hub-modes-title" class="section-title">Выберите игру</h2>
+                </div>
+                <div class="mode-grid">
+                    <button type="button" class="mode-card mode-poker" onclick="openPokerLobby()">
+                        <div class="mode-card-bg" aria-hidden="true">♠ ♥</div>
+                        <div class="mode-card-head">
+                            <span class="mode-icon">🃏</span>
+                            <span id="mode-poker-meta" class="mode-pill">1 • 0 👥</span>
+                        </div>
+                        <div id="mode-poker-title" class="mode-title">Техасский Холдем</div>
+                        <div id="mode-poker-desc" class="mode-desc">6-max столы, отдельные комнаты, блайнды и таймер</div>
+                        <div id="mode-poker-cta" class="mode-cta">Играть →</div>
                     </button>
-                    <button type="button" class="chip-btn" data-preset="2x" onclick="setRaisePreset('2x')">
-                        <span class="chip-label">2×</span>
-                        <span id="preset-2x-val" class="chip-sub">80</span>
-                    </button>
-                    <button type="button" class="chip-btn" data-preset="half_pot" onclick="setRaisePreset('half_pot')">
-                        <span class="chip-label">½ Pot</span>
-                        <span id="preset-half-val" class="chip-sub">60</span>
-                    </button>
-                    <button type="button" class="chip-btn" data-preset="pot" onclick="setRaisePreset('pot')">
-                        <span class="chip-label">Pot</span>
-                        <span id="preset-pot-val" class="chip-sub">120</span>
-                    </button>
-                    <button type="button" class="chip-btn chip-allin" data-preset="allin" onclick="setRaisePreset('allin')">
-                        <span class="chip-label">All-in</span>
-                        <span id="preset-allin-val" class="chip-sub">1000</span>
+
+                    <button type="button" class="mode-card mode-roulette" onclick="openRoulette()">
+                        <div class="mode-card-bg" aria-hidden="true">0 · 32 · 15</div>
+                        <div class="mode-card-head">
+                            <span class="mode-icon">🎡</span>
+                            <span class="mode-pill gold">35:1</span>
+                        </div>
+                        <div id="mode-roulette-title" class="mode-title">Европейская Рулетка</div>
+                        <div id="mode-roulette-desc" class="mode-desc">0–36 • Прямые 35:1, сплит, стрит, каре, дюжины</div>
+                        <div id="mode-roulette-cta" class="mode-cta">Играть →</div>
                     </button>
                 </div>
 
-                <div class="raise-footer">
-                    <button type="button" id="btn-raise-cancel" class="btn btn-raise-cancel" onclick="closeRaisePanel()">Отмена</button>
-                    <button type="button" id="btn-raise-confirm" class="btn btn-raise-confirm" onclick="sendRaise()">Рейз 40 🪙</button>
+                <!-- Leaderboard / Rating -->
+                <div class="section-head">
+                    <h2 id="hub-leaderboard-title" class="section-title">🏆 Рейтинг игроков</h2>
+                </div>
+                <div id="hub-leaderboard-list" class="leaderboard-list">
+                    <div class="lb-empty">Загрузка…</div>
                 </div>
             </div>
+        </section>
 
-            <!-- Active Turn Controls -->
-            <div id="turn-actions" class="action-bar hidden">
-                <button id="btn-fold" class="btn btn-fold" onclick="sendAction('fold')">Пас</button>
-                <button id="btn-check" class="btn btn-check" onclick="sendAction('check')">Чек</button>
-                <button id="btn-call" class="btn btn-call" onclick="sendAction('call')">Колл</button>
-                <button id="btn-raise" class="btn btn-raise" onclick="toggleRaiseSlider()">Рейз</button>
+        <!-- =============================================================== -->
+        <!-- VIEW 2: POKER ROOM LOBBY (Room Picker & Create Separate Table)  -->
+        <!-- =============================================================== -->
+        <section id="view-poker-lobby" class="view-screen hidden">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="lobby-back-btn" type="button" class="nav-back-btn" onclick="openHub()">← Хаб</button>
+                    <span id="lobby-brand-title" class="brand-title">Покер • Комнаты</span>
+                </div>
+                <div class="topbar-right">
+                    <span class="wallet-pill">🪙 <span class="wallet-amount">1 000</span></span>
+                    <button class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                </div>
+            </header>
+
+            <div class="scroll-body">
+                <div class="section-head">
+                    <h2 id="lobby-rooms-title" class="section-title">Выберите стол</h2>
+                    <button type="button" class="icon-refresh-btn" onclick="refreshPokerRooms()" aria-label="Refresh">↻</button>
+                </div>
+                <div id="poker-rooms-list" class="rooms-list"></div>
+
+                <!-- Create Custom Separate Room -->
+                <div class="create-room-card">
+                    <h3 id="lobby-create-title" class="create-room-title">Создать отдельный стол</h3>
+                    <input id="new-room-name" class="room-input" type="text" maxlength="32" placeholder="Название стола (напр. VIP 1 на 1)">
+                    <div class="blinds-row">
+                        <button type="button" class="blinds-pill active" data-sb="10" data-bb="20" onclick="selectBlindsPreset(10, 20)">10 / 20</button>
+                        <button type="button" class="blinds-pill" data-sb="25" data-bb="50" onclick="selectBlindsPreset(25, 50)">25 / 50</button>
+                        <button type="button" class="blinds-pill" data-sb="50" data-bb="100" onclick="selectBlindsPreset(50, 100)">50 / 100</button>
+                    </div>
+                    <button id="lobby-create-btn" type="button" class="btn btn-deal create-room-btn" onclick="createCustomPokerRoom()">＋ Создать и войти</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 3: TEXAS HOLD'EM POKER TABLE                               -->
+        <!-- =============================================================== -->
+        <section id="view-poker-table" class="view-screen hidden">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="poker-back-btn" type="button" class="nav-back-btn" onclick="leavePokerTableToLobby()">← Столы</button>
+                    <span id="brand-title" class="brand-title">Холдем</span>
+                    <select id="table-select" class="table-select hidden" onchange="handleTableSwitch(this.value)"></select>
+                </div>
+                <div class="topbar-right">
+                    <span class="wallet-pill">🪙 <span class="wallet-amount">1 000</span></span>
+                    <button id="lang-toggle" class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                    <span id="blind-info" class="meta-pill">10 / 20</span>
+                    <span id="connection-status" class="conn-pill">
+                        <span class="conn-dot"></span>
+                        <span class="conn-label">Соединение…</span>
+                    </span>
+                </div>
+            </header>
+
+            <!-- Poker Table Arena -->
+            <main class="arena">
+                <div class="table-rail">
+                    <div class="table-felt">
+                        <div class="felt-ring"></div>
+                        <div class="felt-watermark" aria-hidden="true">♠ ♥ ♣ ♦</div>
+                        <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+                        <div id="stage-banner" class="stage-banner hidden"></div>
+                        <div id="winner-banner" class="winner-banner hidden"></div>
+
+                        <!-- Center: Pot, Community Cards & Live Action -->
+                        <div class="board-center">
+                            <div id="pot-pill" class="pot-pill">
+                                <span class="pot-coin">●</span>
+                                <span id="pot-label" class="pot-label">Банк</span>
+                                <strong id="pot-amount">0</strong>
+                            </div>
+                            <div id="community-cards" class="board-cards">
+                                <div class="card-slot empty"></div>
+                                <div class="card-slot empty"></div>
+                                <div class="card-slot empty"></div>
+                                <div class="card-slot empty"></div>
+                                <div class="card-slot empty"></div>
+                            </div>
+                            <div id="action-summary" class="action-feed">Ожидание игроков…</div>
+                        </div>
+
+                        <!-- 6 Oval Table Seats -->
+                        <div id="seat-0" class="seat seat-pos-0 empty" onclick="handleSeatClick(0)"></div>
+                        <div id="seat-1" class="seat seat-pos-1 empty" onclick="handleSeatClick(1)"></div>
+                        <div id="seat-2" class="seat seat-pos-2 empty" onclick="handleSeatClick(2)"></div>
+                        <div id="seat-3" class="seat seat-pos-3 empty" onclick="handleSeatClick(3)"></div>
+                        <div id="seat-4" class="seat seat-pos-4 empty" onclick="handleSeatClick(4)"></div>
+                        <div id="seat-5" class="seat seat-pos-5 empty" onclick="handleSeatClick(5)"></div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- Bottom Player Dock -->
+            <footer class="dock">
+                <div class="dock-hand">
+                    <div id="my-cards" class="my-cards">
+                        <div class="playing-card card-back"></div>
+                        <div class="playing-card card-back"></div>
+                    </div>
+                    <div class="hand-meta">
+                        <div id="hand-rank-badge" class="rank-pill hidden"></div>
+                        <div id="my-stack-label" class="stack-label hidden"></div>
+                    </div>
+                </div>
+
+                <!-- Pro Raise Sheet -->
+                <div id="raise-panel" class="raise-drawer hidden">
+                    <div class="raise-header">
+                        <div class="raise-title-group">
+                            <span id="raise-title" class="raise-title">Рейз до</span>
+                            <span id="raise-bb-badge" class="raise-bb-badge">2 BB</span>
+                        </div>
+                        <button type="button" class="raise-close-btn" onclick="closeRaisePanel()" aria-label="Close">✕</button>
+                    </div>
+
+                    <div class="raise-stepper">
+                        <button type="button" id="btn-raise-dec" class="step-btn" onclick="stepRaise(-1)">−</button>
+                        <div class="raise-readout">
+                            <span id="raise-val" class="raise-val-num">40</span>
+                            <span class="raise-coin">🪙</span>
+                        </div>
+                        <button type="button" id="btn-raise-inc" class="step-btn" onclick="stepRaise(1)">+</button>
+                    </div>
+
+                    <div class="raise-slider-wrap">
+                        <input type="range" id="raise-slider" class="raise-slider" min="20" max="1000" step="10" oninput="updateRaiseDisplay()">
+                        <div class="raise-bounds">
+                            <span id="raise-min-label">20</span>
+                            <span id="raise-max-label">1000</span>
+                        </div>
+                    </div>
+
+                    <div class="raise-presets">
+                        <button type="button" class="chip-btn" data-preset="min" onclick="setRaisePreset('min')">
+                            <span class="chip-label">Min</span>
+                            <span id="preset-min-val" class="chip-sub">40</span>
+                        </button>
+                        <button type="button" class="chip-btn" data-preset="2x" onclick="setRaisePreset('2x')">
+                            <span class="chip-label">2×</span>
+                            <span id="preset-2x-val" class="chip-sub">80</span>
+                        </button>
+                        <button type="button" class="chip-btn" data-preset="half_pot" onclick="setRaisePreset('half_pot')">
+                            <span class="chip-label">½ Pot</span>
+                            <span id="preset-half-val" class="chip-sub">60</span>
+                        </button>
+                        <button type="button" class="chip-btn" data-preset="pot" onclick="setRaisePreset('pot')">
+                            <span class="chip-label">Pot</span>
+                            <span id="preset-pot-val" class="chip-sub">120</span>
+                        </button>
+                        <button type="button" class="chip-btn chip-allin" data-preset="allin" onclick="setRaisePreset('allin')">
+                            <span class="chip-label">All-in</span>
+                            <span id="preset-allin-val" class="chip-sub">1000</span>
+                        </button>
+                    </div>
+
+                    <div class="raise-footer">
+                        <button type="button" id="btn-raise-cancel" class="btn btn-raise-cancel" onclick="closeRaisePanel()">Отмена</button>
+                        <button type="button" id="btn-raise-confirm" class="btn btn-raise-confirm" onclick="sendRaise()">Рейз 40 🪙</button>
+                    </div>
+                </div>
+
+                <!-- Active Turn Controls -->
+                <div id="turn-actions" class="action-bar hidden">
+                    <button id="btn-fold" class="btn btn-fold" onclick="sendAction('fold')">Пас</button>
+                    <button id="btn-check" class="btn btn-check" onclick="sendAction('check')">Чек</button>
+                    <button id="btn-call" class="btn btn-call" onclick="sendAction('call')">Колл</button>
+                    <button id="btn-raise" class="btn btn-raise" onclick="toggleRaiseSlider()">Рейз</button>
+                </div>
+
+                <!-- Lobby Controls -->
+                <div id="lobby-actions" class="lobby-bar">
+                    <button id="btn-ready" class="btn btn-deal" onclick="sendToggleReady()">✓ Готово</button>
+                    <button id="btn-rebuy" class="btn btn-rebuy hidden" onclick="sendRebuy()">+ Ребай</button>
+                    <button id="btn-stand" class="btn btn-ghost hidden" onclick="sendStand()">Встать</button>
+                </div>
+            </footer>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 4: FULL EUROPEAN SINGLE-ZERO ROULETTE                      -->
+        <!-- =============================================================== -->
+        <section id="view-roulette" class="view-screen hidden">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button id="rl-back-btn" type="button" class="nav-back-btn" onclick="openHub()">← Хаб</button>
+                    <span id="rl-brand-title" class="brand-title">Европейская рулетка</span>
+                </div>
+                <div class="topbar-right">
+                    <span class="wallet-pill">🪙 <span class="wallet-amount">1 000</span></span>
+                    <button class="lang-toggle" type="button" onclick="toggleLanguage()">RU</button>
+                </div>
+            </header>
+
+            <div class="scroll-body rl-body">
+                <!-- Animated Wheel Stage -->
+                <div class="rl-wheel-stage">
+                    <div id="rl-fx-layer" class="fx-layer" aria-hidden="true"></div>
+                    <canvas id="rl-wheel-canvas" class="rl-wheel-canvas" width="236" height="236"></canvas>
+                    <div id="rl-result-badge" class="rl-result-badge hidden"></div>
+                </div>
+
+                <!-- Recent Spins History -->
+                <div id="rl-history" class="rl-history"></div>
+
+                <!-- Inside Bet Type Selector (Straight 35:1, Split 17:1, Street 11:1, Corner 8:1) -->
+                <div class="rl-mode-bar">
+                    <button id="rl-mode-straight" type="button" class="rl-mode-pill active" data-mode="straight" onclick="rlSetMode('straight')">Число 35:1</button>
+                    <button id="rl-mode-split" type="button" class="rl-mode-pill" data-mode="split" onclick="rlSetMode('split')">Сплит 17:1</button>
+                    <button id="rl-mode-street" type="button" class="rl-mode-pill" data-mode="street" onclick="rlSetMode('street')">Стрит 11:1</button>
+                    <button id="rl-mode-corner" type="button" class="rl-mode-pill" data-mode="corner" onclick="rlSetMode('corner')">Каре 8:1</button>
+                </div>
+                <div id="rl-split-hint" class="rl-split-hint hidden"></div>
+
+                <!-- Full European Roulette Felt (0, 1–36, Columns, Dozens, Even-Money Outside Bets) -->
+                <div class="rl-felt">
+                    <!-- Zero Cell -->
+                    <button type="button" class="rl-cell rl-num rl-zero green" data-num="0" onclick="rlTapNumber(0)">
+                        <span class="rl-num-txt">0</span>
+                        <span class="rl-chip-badge hidden" id="rl-chip-straight-0"></span>
+                    </button>
+
+                    <!-- Main Felt Columns: Outside + Dozens + 3x12 Number Grid -->
+                    <div class="rl-table-layout">
+                        <!-- Left Rail: 1-18 / EVEN / RED / BLACK / ODD / 19-36 -->
+                        <div class="rl-outside-rail">
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('low','low','1–18')">
+                                <span>1–18</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-low-low"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('even','even','EVEN')">
+                                <span id="rl-out-even">ЧЁТ</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-even-even"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside rl-red-bet" onclick="rlPlaceOutside('red','red','RED')">
+                                <span id="rl-out-red">КРАСНОЕ</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-red-red"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside rl-black-bet" onclick="rlPlaceOutside('black','black','BLACK')">
+                                <span id="rl-out-black">ЧЁРНОЕ</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-black-black"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('odd','odd','ODD')">
+                                <span id="rl-out-odd">НЕЧЁТ</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-odd-odd"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('high','high','19–36')">
+                                <span>19–36</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-high-high"></span>
+                            </button>
+                        </div>
+
+                        <!-- Middle Rail: 1st 12 / 2nd 12 / 3rd 12 -->
+                        <div class="rl-dozens-rail">
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','1','1st 12')">
+                                <span>1–12</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-dozen-1"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','2','2nd 12')">
+                                <span>13–24</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-dozen-2"></span>
+                            </button>
+                            <button type="button" class="rl-cell rl-outside" onclick="rlPlaceOutside('dozen','3','3rd 12')">
+                                <span>25–36</span>
+                                <span class="rl-chip-badge hidden" id="rl-chip-dozen-3"></span>
+                            </button>
+                        </div>
+
+                        <!-- Right Grid: 1..36 (12 rows x 3 cols) + 3 Column 2:1 buttons -->
+                        <div id="rl-numbers-grid" class="rl-numbers-grid"></div>
+                    </div>
+                </div>
+
+                <!-- Active Bets Removable Chips Strip -->
+                <div id="rl-active-bets" class="rl-active-bets hidden"></div>
             </div>
 
-            <!-- Lobby Controls -->
-            <div id="lobby-actions" class="lobby-bar">
-                <button id="btn-ready" class="btn btn-deal" onclick="sendToggleReady()">✓ Готово</button>
-                <button id="btn-rebuy" class="btn btn-rebuy hidden" onclick="sendRebuy()">+ Ребай</button>
-                <button id="btn-stand" class="btn btn-stand hidden" onclick="sendStand()">Встать</button>
-            </div>
-        </footer>
+            <!-- Roulette Sticky Bottom Control Dock -->
+            <footer class="dock rl-dock">
+                <div class="rl-chip-rack">
+                    <button type="button" class="rl-chip-btn c10" data-chip="10" onclick="rlSelectChip(10)">10</button>
+                    <button type="button" class="rl-chip-btn c25 active" data-chip="25" onclick="rlSelectChip(25)">25</button>
+                    <button type="button" class="rl-chip-btn c50" data-chip="50" onclick="rlSelectChip(50)">50</button>
+                    <button type="button" class="rl-chip-btn c100" data-chip="100" onclick="rlSelectChip(100)">100</button>
+                    <button type="button" class="rl-chip-btn c500" data-chip="500" onclick="rlSelectChip(500)">500</button>
+                </div>
+                <div class="rl-actions-row">
+                    <button id="rl-btn-undo" type="button" class="rl-util-btn" onclick="rlUndo()">Отмена</button>
+                    <button id="rl-btn-clear" type="button" class="rl-util-btn" onclick="rlClear()">Сброс</button>
+                    <button id="rl-btn-rebet" type="button" class="rl-util-btn" onclick="rlRebet()">Повтор</button>
+                    <button id="rl-btn-double" type="button" class="rl-util-btn" onclick="rlDouble()">2×</button>
+                    <div class="rl-total-box">
+                        <span id="rl-total-label">Ставка</span>
+                        <strong><span id="rl-total-amount">0</span> 🪙</strong>
+                    </div>
+                </div>
+                <button id="rl-spin-btn" type="button" class="btn btn-deal rl-spin-btn" onclick="rlSpin()" disabled>🎡 КРУТИТЬ</button>
+            </footer>
+        </section>
     </div>
 
-    <script type="module" src="app.js?v=7"></script>
+    <script type="module" src="app.js?v=8"></script>
 </body>
 </html>

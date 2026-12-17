@@ -85,34 +85,49 @@ async def cmd_start(
     is_admin: bool = False,
     is_private: bool = False,
 ) -> None:
-    # Handle deep-link from group chats: `/start poker_<chat_id>` -> direct Mini App launch button
+    # Handle deep-link from group chats: `/start (poker|casino|roulette)_<chat_id>`
     start_arg = (command.args or "").strip() if command else ""
-    if start_arg.startswith("poker_"):
-        raw_cid = start_arg[len("poker_") :]
-        try:
-            target_chat_id = int(raw_cid)
-        except ValueError:
-            target_chat_id = 0
+    deeplink_mode: str | None = None
+    target_chat_id = 0
+    for prefix, mode_name in (("poker_", "poker"), ("casino_", "hub"), ("roulette_", "roulette")):
+        if start_arg.startswith(prefix):
+            deeplink_mode = mode_name
+            try:
+                target_chat_id = int(start_arg[len(prefix) :])
+            except ValueError:
+                target_chat_id = 0
+            break
+
+    if deeplink_mode and target_chat_id:
         cfg = getattr(bot_ctx, "config", None)
         allowed = getattr(cfg, "allowed_chat_ids", set()) if cfg else set()
         public_url = getattr(cfg, "webapp_public_url", None) if cfg else None
-        if target_chat_id and (not allowed or target_chat_id in allowed) and public_url:
-            webapp_url = f"{public_url.rstrip('/')}/poker/index.html?v=7&chat_id={target_chat_id}"
+        if (not allowed or target_chat_id in allowed) and public_url:
+            webapp_url = (
+                f"{public_url.rstrip('/')}/poker/index.html"
+                f"?v=8&mode={deeplink_mode}&chat_id={target_chat_id}"
+            )
+            btn_label = {
+                "poker": "🃏 Открыть покер",
+                "roulette": "🎡 Открыть рулетку",
+                "hub": "🎰 Открыть Казино Таверны",
+            }[deeplink_mode]
+            prompt_html = {
+                "poker": "🃏 <b>Покерные комнаты готовы!</b>\nНажми кнопку ниже, чтобы выбрать стол или создать отдельный:",
+                "roulette": "🎡 <b>Европейская рулетка готова!</b>\nНажми кнопку ниже, чтобы сделать ставки:",
+                "hub": "🎰 <b>Казино Таверны открыто!</b>\nНажми кнопку ниже, чтобы выбрать игру и посмотреть рейтинг:",
+            }[deeplink_mode]
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
                         InlineKeyboardButton(
-                            text="🃏 Открыть стол",
+                            text=btn_label,
                             web_app=WebAppInfo(url=webapp_url),
                         )
                     ]
                 ]
             )
-            await message.answer(
-                "🃏 <b>Покерный стол готов!</b>\nНажми кнопку ниже, чтобы зайти в комнату за стол:",
-                reply_markup=kb,
-                parse_mode="HTML",
-            )
+            await message.answer(prompt_html, reply_markup=kb, parse_mode="HTML")
             return
 
     first_name = message.from_user.first_name if message.from_user else "user"

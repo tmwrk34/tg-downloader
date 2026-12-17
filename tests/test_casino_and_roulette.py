@@ -1,0 +1,166 @@
+"""Unit tests for shared Casino Economy (Daily Payday + Leaderboard), European Roulette, and Multi-Room Poker."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from services.games.economy import CasinoEconomyService
+from services.games.manager import GamesTableManager
+from services.games.roulette import (
+    EUROPEAN_WHEEL_ORDER,
+    number_color,
+    parse_and_validate_bets,
+    spin_european_wheel,
+)
+
+
+@pytest.mark.asyncio
+async def test_economy_daily_payday_and_leaderboard(tmp_path: Path):
+    import time
+
+    eco = CasinoEconomyService(db_path=str(tmp_path / "games.db"), starting_credits=1000)
+    try:
+        day1 = time.time()
+        day2 = day1 + 86_400.0
+
+        # New player starts with 1000
+        p1 = await eco.get_or_create_profile(101, "Alice", "alice", chat_id=-100, now_ts=day1)
+        assert p1.balance == 1000
+        assert p1.payday_granted is False
+
+        # Alice loses 800 -> balance 200
+        ok, bal, _ = await eco.settle_game(
+            101, wager=800, payout=0, display_name="Alice", chat_id=-100
+        )
+        assert ok is True
+        assert bal == 200
+
+        # Same day: still 200 (no payday yet)
+        p1_same = await eco.get_or_create_profile(
+            101, "Alice", "alice", chat_id=-100, now_ts=day1 + 3600
+        )
+        assert p1_same.balance == 200
+        assert p1_same.payday_granted is False
+
+        # Next day: balance < 1000 -> topped back up to 1000
+        p1_next = await eco.get_or_create_profile(101, "Alice", "alice", chat_id=-100, now_ts=day2)
+        assert p1_next.balance == 1000
+        assert p1_next.payday_granted is True
+        assert p1_next.payday_amount == 800
+
+        # Bob wins +1500 -> balance 2500 -> next day stays 2500 (never reset down!)
+        await eco.get_or_create_profile(202, "Bob", "bob", chat_id=-100, now_ts=day1)
+        ok_bob, bal_bob, _ = await eco.settle_game(
+            202, wager=500, payout=2000, display_name="Bob", chat_id=-100
+        )
+        assert ok_bob is True
+        assert bal_bob == 2500
+
+        p2_next = await eco.get_or_create_profile(202, "Bob", "bob", chat_id=-100, now_ts=day2)
+        assert p2_next.balance == 2500
+        assert p2_next.payday_granted is False
+
+        # Leaderboard ranks Bob #1 (+1500) ahead of Alice (-800)
+        lb = await eco.get_leaderboard(chat_id=-100)
+        assert len(lb) == 2
+        assert lb[0].user_id == 202
+        assert lb[0].net_profit == 1500
+        assert lb[1].user_id == 101
+        assert lb[1].net_profit == -800
+    finally:
+        eco.close()
+
+
+@pytest.mark.asyncio
+async def test_economy_poker_table_withdraw_and_deposit(tmp_path: Path):
+    eco = CasinoEconomyService(db_path=str(tmp_path / "poker_eco.db"), starting_credits=1000)
+    try:
+        taken, rem = await eco.withdraw_for_table(7, 1000, "Illya", chat_id=-55)
+        assert taken == 1000
+        assert rem == 0
+
+        # Player leaves table with 1450 chips (+450 profit)
+        new_bal = await eco.deposit_from_table(
+            7, chips_returned=1450, session_buyin=1000, display_name="Illya", chat_id=-55
+        )
+        assert new_bal == 1450
+
+        lb = await eco.get_leaderboard(chat_id=-55)
+        assert lb[0].net_profit == 450
+        assert lb[0].balance == 1450
+    finally:
+        eco.close()
+
+
+def test_european_roulette_all_bet_types_and_payouts():
+    assert len(EUROPEAN_WHEEL_ORDER) == 37
+    assert set(EUROPEAN_WHEEL_ORDER) == set(range(37))
+    assert number_color(0) == "green"
+    assert number_color(17) == "black"
+    assert number_color(32) == "red"
+
+    raw_bets = [
+        {"type": "straight", "value": "17", "amount": 10},  # wins 360
+        {"type": "split", "value": "14,17", "amount": 10},  # wins 180
+        {"type": "street", "value": "16,17,18", "amount": 10},  # wins 120
+        {"type": "corner", "value": "13,14,16,17", "amount": 10},  # wins 90
+        {"type": "dozen", "value": "2", "amount": 10},  # 13..24 -> wins 30
+        {"type": "column", "value": "2", "amount": 10},  # 2,5,8,11,14,17... -> wins 30
+        {"type": "black", "value": "black", "amount": 10},  # 17 is black -> wins 20
+        {"type": "odd", "value": "odd", "amount": 10},  # 17 is odd -> wins 20
+        {"type": "low", "value": "low", "amount": 10},  # 1..18 -> wins 20
+        {"type": "red", "value": "red", "amount": 10},  # loses -> 0
+    ]
+    bets, err = parse_and_validate_bets(raw_bets)
+    assert err is None
+    assert len(bets) == 10
+
+    res = spin_european_wheel(bets, forced_number=17)
+    assert res["winning_number"] == 17
+    assert res["color"] == "black"
+    assert res["total_bet"] == 100
+    assert res["total_payout"] == 360 + 180 + 120 + 90 + 30 + 30 + 20 + 20 + 20
+    assert res["net_delta"] == res["total_payout"] - 100
+
+
+def test_european_roulette_zero_and_validation_errors():
+    # Zero beats outside bets (red/black/even/odd/low/high/dozen/column) but pays straight 0 and 0-1 split
+    bets, err = parse_and_validate_bets(
+        [
+            {"type": "straight", "value": "0", "amount": 10},
+            {"type": "split", "value": "0,1", "amount": 10},
+            {"type": "even", "value": "even", "amount": 50},
+            {"type": "red", "value": "red", "amount": 50},
+        ]
+    )
+    assert err is None
+    res = spin_european_wheel(bets, forced_number=0)
+    assert res["total_payout"] == 360 + 180
+
+    # Invalid non-adjacent split rejected
+    _, err_bad = parse_and_validate_bets([{"type": "split", "value": "1,36", "amount": 10}])
+    assert err_bad is not None
+
+    # Out-of-range number rejected
+    _, err_range = parse_and_validate_bets([{"type": "straight", "value": "37", "amount": 10}])
+    assert err_range is not None
+
+
+def test_multi_room_poker_manager():
+    mgr = GamesTableManager()
+    rooms = mgr.list_poker_rooms(-777)
+    assert len(rooms) == 1
+    assert rooms[0].is_main is True
+
+    custom, msg = mgr.create_poker_room(-777, "VIP 1v1", "Illya", small_blind=25, big_blind=50)
+    assert custom is not None
+    assert msg == "OK"
+    assert custom.name == "VIP 1v1"
+    assert custom.table.config.small_blind == 25
+    assert custom.table.config.big_blind == 50
+
+    rooms_after = mgr.list_poker_rooms(-777)
+    assert len(rooms_after) == 2
+    assert mgr.get_or_create_room_for_chat(-777, custom.room_id) is custom

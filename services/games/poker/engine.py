@@ -84,6 +84,7 @@ class PokerTable:
         display_name: str,
         username: str | None = None,
         preferred_seat: int | None = None,
+        initial_chips: int | None = None,
     ) -> tuple[bool, str]:
         existing = self.get_player(user_id)
         if existing:
@@ -100,11 +101,12 @@ class PokerTable:
                 return False, "За столом нет свободных мест!"
             target_seat = empty_seats[0]
 
+        stack = self.config.starting_chips if initial_chips is None else max(0, int(initial_chips))
         new_player = Player(
             user_id=user_id,
             display_name=display_name,
             username=username,
-            chips=self.config.starting_chips,
+            chips=stack,
             seat_index=target_seat,
             status=PlayerStatus.ACTIVE
             if self.stage == GameStage.WAITING
@@ -138,7 +140,7 @@ class PokerTable:
 
         return True, "Вы встали из-за стола."
 
-    def rebuy(self, user_id: int) -> tuple[bool, str]:
+    def rebuy(self, user_id: int, amount: int | None = None) -> tuple[bool, str]:
         p = self.get_player(user_id)
         if not p:
             return False, "Вас нет за столом."
@@ -147,12 +149,13 @@ class PokerTable:
         if p.status == PlayerStatus.ACTIVE:
             return False, "Нельзя брать ребай во время активной раздачи!"
 
-        p.chips = self.config.starting_chips
+        add_chips = self.config.starting_chips if amount is None else max(0, int(amount))
+        if add_chips <= 0:
+            return False, "Недостаточно кредитов в кошельке! Дождитесь ежедневного пейдея."
+        p.chips = add_chips
         p.status = PlayerStatus.ACTIVE
-        self.last_action_desc = (
-            f"{p.display_name} взял ребай (+{self.config.starting_chips} фишек)."
-        )
-        return True, f"Вы получили {self.config.starting_chips} фишек!"
+        self.last_action_desc = f"{p.display_name} взял ребай (+{add_chips} фишек)."
+        return True, f"Вы получили {add_chips} фишек!"
 
     def toggle_ready(self, user_id: int) -> tuple[bool, str, bool]:
         """Toggle a player's ready state; auto-starts the hand when all eligible players are ready."""

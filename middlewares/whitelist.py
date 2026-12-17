@@ -25,19 +25,22 @@ class WhitelistMiddleware(BaseMiddleware):
         self.admin_user_ids = admin_user_ids or set()
 
     def _is_allowed_poker_deeplink(self, text: str) -> bool:
-        """Return True if text is `/start poker_<allowed_chat_id>`."""
+        """Return True if text is `/start (poker|casino|roulette)_<allowed_chat_id>`."""
         parts = text.strip().split(maxsplit=1)
         if len(parts) != 2:
             return False
         cmd = parts[0].split("@", 1)[0].lower()
         arg = parts[1].strip()
-        if cmd != "/start" or not arg.startswith("poker_"):
+        if cmd != "/start":
             return False
-        try:
-            target_chat_id = int(arg[len("poker_") :])
-        except ValueError:
-            return False
-        return target_chat_id in self.allowed_chat_ids
+        for prefix in ("poker_", "casino_", "roulette_"):
+            if arg.startswith(prefix):
+                try:
+                    target_chat_id = int(arg[len(prefix) :])
+                except ValueError:
+                    return False
+                return target_chat_id in self.allowed_chat_ids
+        return False
 
     async def __call__(
         self,

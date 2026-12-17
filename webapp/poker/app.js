@@ -1,4 +1,4 @@
-// Telegram WebApp Texas Hold'em Client Entrypoint (v7 • Modular ES)
+// Telegram WebApp Tavern Casino Client Entrypoint (v8 • Casino Hub + Poker Rooms + European Roulette)
 
 import {
     animatePotCounter,
@@ -6,14 +6,25 @@ import {
     showStageBanner,
     spawnFlyingChip,
     spawnWinnerConfetti,
-} from "./js/fx.js?v=7";
+} from "./js/fx.js?v=8";
+import {
+    createCustomPokerRoom,
+    getWalletBalance,
+    initHubController,
+    loadCasinoProfile,
+    loadLeaderboard,
+    loadPokerRooms,
+    rerenderHubTranslations,
+    selectBlindsPreset,
+    setLocalWalletBalance,
+} from "./js/hub.js?v=8";
 import {
     applyStaticTranslations,
     getLang,
     setStatusBadge,
     t,
     toggleLanguage as toggleI18nLanguage,
-} from "./js/i18n.js?v=7";
+} from "./js/i18n.js?v=8";
 import {
     closeRaisePanel,
     initRaiseController,
@@ -23,8 +34,24 @@ import {
     syncRaiseControls,
     toggleRaiseSlider,
     updateRaiseDisplay,
-} from "./js/raise.js?v=7";
-import { syncTurnTimer } from "./js/timer.js?v=7";
+} from "./js/raise.js?v=8";
+import {
+    clearRouletteBets,
+    doubleRouletteBets,
+    drawWheel,
+    initRouletteController,
+    loadRouletteHistory,
+    placeRouletteOutside,
+    rebetRoulette,
+    removeRouletteBetByKey,
+    rerenderRouletteTranslations,
+    setRouletteBetMode,
+    setRouletteChip,
+    spinRoulette,
+    tapRouletteNumber,
+    undoRouletteBet,
+} from "./js/roulette.js?v=8";
+import { syncTurnTimer } from "./js/timer.js?v=8";
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -36,6 +63,8 @@ let ws = null;
 let currentTable = null;
 let myUserId = null;
 let chatId = null;
+let currentRoomId = null;
+let currentView = "hub";
 let authFailed = false;
 let reconnectTimer = null;
 let noticeTimer = null;
@@ -101,13 +130,99 @@ function resolveInitialChatId() {
     if (fromQuery) return fromQuery;
 
     const startApp = tg?.initDataUnsafe?.start_param || "";
-    if (startApp.startsWith("chat_")) {
-        return startApp.replace("chat_", "");
+    const match = startApp.match(/(?:poker_|roulette_|hub_|casino_)?chat_(-?\d+)/);
+    if (match) {
+        return match[1];
     }
     if (tg?.initDataUnsafe?.chat?.id) {
         return String(tg.initDataUnsafe.chat.id);
     }
     return null;
+}
+
+function resolveInitialMode() {
+    const urlParams = new URLSearchParams(window.location.search);
+    const fromQuery = (urlParams.get("mode") || "").toLowerCase();
+    if (fromQuery === "roulette" || fromQuery === "poker" || fromQuery === "hub") {
+        return fromQuery;
+    }
+    const startApp = (tg?.initDataUnsafe?.start_param || "").toLowerCase();
+    if (startApp.startsWith("roulette_")) return "roulette";
+    if (startApp.startsWith("poker_")) return "poker";
+    return "hub";
+}
+
+function showView(viewName) {
+    currentView = viewName;
+    const screens = {
+        hub: "view-hub",
+        poker_lobby: "view-poker-lobby",
+        poker_table: "view-poker-table",
+        roulette: "view-roulette",
+    };
+    Object.entries(screens).forEach(([key, id]) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle("hidden", key !== viewName);
+    });
+}
+
+function disconnectPokerWs() {
+    clearTimeout(reconnectTimer);
+    if (ws) {
+        ws.onclose = null;
+        ws.close();
+        ws = null;
+    }
+}
+
+async function openHub() {
+    disconnectPokerWs();
+    showView("hub");
+    await Promise.all([loadCasinoProfile(), loadLeaderboard()]);
+}
+
+async function openPokerLobby() {
+    disconnectPokerWs();
+    showView("poker_lobby");
+    await Promise.all([loadCasinoProfile(), loadPokerRooms()]);
+}
+
+async function openRoulette() {
+    disconnectPokerWs();
+    showView("roulette");
+    await Promise.all([loadCasinoProfile(), loadRouletteHistory()]);
+    requestAnimationFrame(() => drawWheel());
+}
+
+function joinPokerRoom(roomId, roomName) {
+    currentRoomId = roomId;
+    const brand = document.getElementById("brand-title");
+    if (brand && roomName) {
+        brand.textContent = roomName;
+    }
+    prevState = {
+        stage: null,
+        pot: 0,
+        communityCount: 0,
+        myCardsKey: "",
+        winnersKey: "",
+        wasMyTurn: false,
+        seats: {},
+    };
+    showView("poker_table");
+    const initData = resolveInitData();
+    if (initData) {
+        disconnectPokerWs();
+        initWebSocket(initData);
+    }
+}
+
+function leavePokerTableToLobby() {
+    openPokerLobby();
+}
+
+function refreshPokerRooms() {
+    loadPokerRooms();
 }
 
 function showNotice(text, isSuccess) {
@@ -123,10 +238,17 @@ function showNotice(text, isSuccess) {
 }
 
 function initWebSocket(initData) {
-    if (authFailed) return;
+    if (authFailed || currentView !== "poker_table") return;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/ws/poker?chat_id=${encodeURIComponent(chatId)}&init_data=${encodeURIComponent(initData)}`;
+    const params = new URLSearchParams({
+        chat_id: String(chatId),
+        init_data: initData,
+    });
+    if (currentRoomId) {
+        params.set("room_id", currentRoomId);
+    }
+    const wsUrl = `${protocol}//${host}/ws/poker?${params.toString()}`;
 
     setStatusBadge("connecting", "");
     ws = new WebSocket(wsUrl);
@@ -174,6 +296,13 @@ function initWebSocket(initData) {
 
 function renderTableState(data) {
     currentTable = data;
+    if (typeof data.wallet_balance === "number") {
+        setLocalWalletBalance(data.wallet_balance);
+    }
+    if (data.room_name) {
+        const brand = document.getElementById("brand-title");
+        if (brand) brand.textContent = data.room_name;
+    }
     const potPillEl = document.getElementById("pot-pill");
 
     if (data.small_blind && data.big_blind) {
@@ -519,13 +648,32 @@ function sendRebuy() {
 
 function toggleLanguage() {
     toggleI18nLanguage(() => {
+        rerenderHubTranslations();
+        rerenderRouletteTranslations();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
         if (currentTable) renderTableState(currentTable);
     });
 }
 
 async function bootstrap() {
+    initHubController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        showNotice,
+        onJoinPokerRoom: (roomId, roomName) => joinPokerRoom(roomId, roomName),
+    });
+    initRouletteController({
+        getInitData: resolveInitData,
+        getChatId: () => chatId,
+        getBalance: getWalletBalance,
+        setBalance: setLocalWalletBalance,
+        showNotice,
+        onSpinComplete: () => loadLeaderboard(),
+    });
+
     applyStaticTranslations(() => {
+        rerenderHubTranslations();
+        rerenderRouletteTranslations();
         if (currentTable?.viewer_actions?.is_my_turn) updateRaiseDisplay();
     });
 
@@ -536,7 +684,7 @@ async function bootstrap() {
 
     if (!initData) {
         setStatusBadge("tgOnly", "error");
-        document.getElementById("action-summary").textContent = t("openViaTg");
+        showNotice(t("openViaTg"), false);
         return;
     }
 
@@ -576,11 +724,18 @@ async function bootstrap() {
 
     if (!chatId) {
         setStatusBadge("noTable", "error");
-        document.getElementById("action-summary").textContent = t("noChat");
+        showNotice(t("noChat"), false);
         return;
     }
 
-    initWebSocket(initData);
+    const mode = resolveInitialMode();
+    if (mode === "roulette") {
+        await openRoulette();
+    } else if (mode === "poker") {
+        await openPokerLobby();
+    } else {
+        await openHub();
+    }
 }
 
 initRaiseController({
@@ -591,6 +746,14 @@ initRaiseController({
 // Expose inline HTML handlers for <script type="module">
 Object.assign(window, {
     toggleLanguage,
+    openHub,
+    openPokerLobby,
+    openRoulette,
+    joinPokerRoom,
+    leavePokerTableToLobby,
+    refreshPokerRooms,
+    selectBlindsPreset,
+    createCustomPokerRoom,
     handleTableSwitch,
     handleSeatClick,
     sendAction,
@@ -604,6 +767,16 @@ Object.assign(window, {
     sendStartHand,
     sendStand,
     sendRebuy,
+    rlSelectChip: setRouletteChip,
+    rlSetMode: setRouletteBetMode,
+    rlTapNumber: tapRouletteNumber,
+    rlPlaceOutside: placeRouletteOutside,
+    rlUndo: undoRouletteBet,
+    rlClear: clearRouletteBets,
+    rlRebet: rebetRoulette,
+    rlDouble: doubleRouletteBets,
+    rlRemoveBet: removeRouletteBetByKey,
+    rlSpin: spinRoulette,
 });
 
 window.addEventListener("DOMContentLoaded", bootstrap);
