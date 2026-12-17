@@ -92,15 +92,6 @@ jobs:
             echo "Preserving existing data/cookies.txt"
           fi
 
-      - name: Ensure persistent data ownership for container appuser (1000:1000)
-        run: |
-          if [ -d data ] && docker image inspect python:3.13-slim-bookworm >/dev/null 2>&1; then
-            docker run --rm \
-              -v "${PWD}/data:/data" \
-              python:3.13-slim-bookworm \
-              chown -R 1000:1000 /data
-          fi
-
       - name: Build and start container
         env:
           DOCKER_BUILDKIT: "1"
@@ -113,6 +104,8 @@ jobs:
           else
             docker compose build bot
           fi
+          # Ensure persistent ./data files (SQLite DBs, WAL/SHM, Qdrant, cookies) are writable by appuser (1000:1000)
+          docker compose run --rm --no-deps --user 0 --entrypoint sh bot -c "chown -R 1000:1000 /app/data && chmod -R u+rwX /app/data"
           docker compose up -d --remove-orphans
 
       - name: Prune unused images
