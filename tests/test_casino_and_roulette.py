@@ -322,3 +322,33 @@ async def test_economy_escrow_recovers_chips_after_restart(tmp_path: Path):
         assert prof.balance == 1000
     finally:
         eco2.close()
+
+
+@pytest.mark.asyncio
+async def test_economy_admin_give_set_and_season_reset(tmp_path: Path):
+    eco = CasinoEconomyService(db_path=str(tmp_path / "admin_eco.db"), starting_credits=1000)
+    try:
+        await eco.get_or_create_profile(10, "Illya", "Illya_li", chat_id=-77)
+        await eco.settle_game(10, wager=600, payout=0, display_name="Illya", chat_id=-77)
+
+        found = await eco.find_user_by_username("@illya_li")
+        assert found == (10, "Illya")
+
+        old_b, new_b = await eco.admin_update_balance(
+            10, mode="give", amount=750, display_name="Illya", chat_id=-77
+        )
+        assert old_b == 400 and new_b == 1150
+
+        old_b2, new_b2 = await eco.admin_update_balance(
+            10, mode="set", amount=2500, display_name="Illya", chat_id=-77
+        )
+        assert old_b2 == 1150 and new_b2 == 2500
+
+        count = await eco.reset_season(chat_id=-77)
+        assert count == 1
+        prof = await eco.get_or_create_profile(10, "Illya", chat_id=-77)
+        assert prof.balance == 1000
+        assert prof.net_profit == 0
+        assert prof.games_played == 0
+    finally:
+        eco.close()

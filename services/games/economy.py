@@ -563,6 +563,114 @@ class CasinoEconomyService(SQLiteWALService):
     ) -> list[LeaderboardEntry]:
         return await asyncio.to_thread(self._sync_get_leaderboard, chat_id, limit)
 
+    def _sync_reset_season(self, chat_id: int | None = None) -> int:
+        """Reset all players' balances to `starting_credits` and zero leaderboard stats."""
+        ts = time.time()
+        today, _ = _current_day_and_seconds_left(ts)
+        with self._lock:
+            if chat_id is not None and chat_id < 0:
+                cur = self._conn.execute(
+                    """
+                    UPDATE casino_wallets
+                    SET balance = ?, last_payday_date = ?, total_wagered = 0,
+                        total_won = 0, net_profit = 0, games_played = 0,
+                        best_balance = ?, updated_at = ?
+                    WHERE user_id IN (
+                        SELECT user_id FROM casino_chat_members WHERE chat_id = ?
+                    )
+                    """,
+                    (self.starting_credits, today, self.starting_credits, ts, chat_id),
+                )
+            else:
+                cur = self._conn.execute(
+                    """
+                    UPDATE casino_wallets
+                    SET balance = ?, last_payday_date = ?, total_wagered = 0,
+                        total_won = 0, net_profit = 0, games_played = 0,
+                        best_balance = ?, updated_at = ?
+                    """,
+                    (self.starting_credits, today, self.starting_credits, ts),
+                )
+            self._conn.execute("DELETE FROM casino_table_escrow")
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
+    async def reset_season(self, chat_id: int | None = None) -> int:
+        return await asyncio.to_thread(self._sync_reset_season, chat_id)
+
+    def _sync_find_user_by_username(self, username: str) -> tuple[int, str] | None:
+        clean = username.lstrip("@").strip().lower()
+        if not clean:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT user_id, display_name
+                FROM casino_wallets
+                WHERE LOWER(username) = ?
+                LIMIT 1
+                """,
+                (clean,),
+            ).fetchone()
+        return (int(row[0]), str(row[1])) if row else None
+
+    async def find_user_by_username(self, username: str) -> tuple[int, str] | None:
+        return await asyncio.to_thread(self._sync_find_user_by_username, username)
+
+    def _sync_admin_update_balance(
+        self,
+        user_id: int,
+        *,
+        mode: str,
+        amount: int,
+        display_name: str,
+        username: str | None = None,
+        chat_id: int | None = None,
+    ) -> tuple[int, int]:
+        """Admin helper: `mode='give'` adds `amount`, `mode='set'` sets exact balance.
+        Returns `(old_balance, new_balance)`.
+        """
+        prof = self._sync_ensure_wallet(user_id, display_name, username, chat_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT balance, best_balance FROM casino_wallets WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            old_bal = int(row[0]) if row else prof.balance
+            best = int(row[1]) if row else old_bal
+            new_bal = max(0, old_bal + amount) if mode == "give" else max(0, amount)
+            new_best = max(best, new_bal)
+            self._conn.execute(
+                """
+                UPDATE casino_wallets
+                SET balance = ?, best_balance = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (new_bal, new_best, time.time(), user_id),
+            )
+            self._conn.commit()
+            return old_bal, new_bal
+
+    async def admin_update_balance(
+        self,
+        user_id: int,
+        *,
+        mode: str,
+        amount: int,
+        display_name: str,
+        username: str | None = None,
+        chat_id: int | None = None,
+    ) -> tuple[int, int]:
+        return await asyncio.to_thread(
+            self._sync_admin_update_balance,
+            user_id,
+            mode=mode,
+            amount=amount,
+            display_name=display_name,
+            username=username,
+            chat_id=chat_id,
+        )
+
 
 __all__ = [
     "STARTING_CREDITS",

@@ -5,6 +5,7 @@ Provides `/games` / `/casino`, `/poker`, `/roulette`, and admin `/poker_reset`.
 
 from __future__ import annotations
 
+import html
 import logging
 
 from aiogram import Bot, F, Router
@@ -110,9 +111,169 @@ def _build_poker_keyboard(
     return _build_casino_keyboard(chat_id, bot_username, mode="poker", is_private=is_private)
 
 
+_CASINO_RESET_SUBS = {"reset", "сброс", "скинути", "вайп", "wipe"}
+_CASINO_GIVE_SUBS = {"give", "add", "выдать", "видати", "добавить"}
+_CASINO_SET_SUBS = {"set", "установить", "виставити", "задать"}
+
+
+async def _get_economy_service():
+    web_server = getattr(bot, "games_web_server", None)
+    if web_server is not None and getattr(web_server, "economy", None) is not None:
+        return web_server.economy
+    return None
+
+
+async def _perform_casino_reset(message: Message, active_bot: Bot, *, is_admin: bool) -> None:
+    if not is_admin:
+        await safe_reply(message, "🔒 Только администратор может сбросить сезон казино.")
+        return
+
+    chat_id = message.chat.id
+    web_server = getattr(bot, "games_web_server", None)
+    if web_server is not None:
+        # Clear in-memory poker tables & solo sessions cleanly before resetting balances
+        for _rid, rmeta in list(games_manager._rooms.items()):
+            if chat_id > 0 or rmeta.chat_id == chat_id:
+                rmeta.table.reset_table()
+                await _broadcast_poker_state(rmeta.table)
+        web_server._blackjack_sessions.clear()
+        web_server._mines_sessions.clear()
+        web_server._table_buyins.clear()
+        eco = web_server.economy
+    else:
+        eco = None
+
+    if eco is None:
+        await safe_reply(message, "⚠️ Сервис экономики казино недоступен.")
+        return
+
+    reset_count = await eco.reset_season(chat_id=chat_id if chat_id < 0 else None)
+    bot_username = await _resolve_bot_username(active_bot)
+    is_private = message.chat.type == "private"
+    kb = _build_casino_keyboard(chat_id, bot_username, mode="hub", is_private=is_private)
+    await safe_reply(
+        message,
+        f"🔄 <b>Сезон казино сброшен!</b>\n"
+        f"Балансы игроков (<b>{reset_count}</b>) возвращены к <b>{eco.starting_credits} 🪙</b>, "
+        f"рейтинг и столы обнулены.",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+async def _perform_casino_balance_cmd(
+    message: Message,
+    mode: str,
+    args: list[str],
+    *,
+    is_admin: bool,
+) -> None:
+    if not is_admin:
+        await safe_reply(message, "🔒 Только администратор может изменять баланс кредитов.")
+        return
+
+    eco = await _get_economy_service()
+    if eco is None:
+        await safe_reply(message, "⚠️ Сервис экономики казино недоступен.")
+        return
+
+    usage = (
+        "Использование:\n"
+        "• <code>/casino give @user 500</code> или реплай <code>/casino give 500</code>\n"
+        "• <code>/casino set @user 1000</code> или реплай <code>/casino set 1000</code>"
+    )
+    if not args:
+        await safe_reply(message, usage, parse_mode="HTML")
+        return
+
+    target_uid: int | None = None
+    target_name: str = ""
+    target_username: str | None = None
+    amount_raw: str | None = None
+
+    if len(args) == 1:
+        amount_raw = args[0]
+        if message.reply_to_message and message.reply_to_message.from_user:
+            u = message.reply_to_message.from_user
+            target_uid = u.id
+            target_name = u.first_name or f"Player {u.id}"
+            target_username = u.username
+        elif message.from_user:
+            u = message.from_user
+            target_uid = u.id
+            target_name = u.first_name or f"Player {u.id}"
+            target_username = u.username
+    else:
+        target_token, amount_raw = args[0], args[1]
+        if target_token.lstrip("-").isdigit():
+            target_uid = int(target_token)
+            target_name = f"Player {target_uid}"
+        else:
+            found = await eco.find_user_by_username(target_token)
+            if found is None:
+                await safe_reply(
+                    message,
+                    f"❌ Игрок <code>{html.escape(target_token)}</code> не найден в базе казино.\n"
+                    "Ответь командой на его сообщение или попроси его сначала открыть <code>/casino</code>.",
+                    parse_mode="HTML",
+                )
+                return
+            target_uid, target_name = found
+            target_username = target_token.lstrip("@")
+
+    try:
+        amount = int(amount_raw or "")
+    except ValueError:
+        await safe_reply(message, f"❌ Неверная сумма.\n{usage}", parse_mode="HTML")
+        return
+
+    if mode == "set" and amount < 0:
+        await safe_reply(message, "❌ Баланс не может быть отрицательным.")
+        return
+    if target_uid is None:
+        await safe_reply(message, "❌ Не удалось определить игрока.")
+        return
+
+    old_bal, new_bal = await eco.admin_update_balance(
+        target_uid,
+        mode=mode,
+        amount=amount,
+        display_name=target_name,
+        username=target_username,
+        chat_id=message.chat.id,
+    )
+    delta = new_bal - old_bal
+    sign = "+" if delta >= 0 else ""
+    await safe_reply(
+        message,
+        f"🪙 Баланс <b>{html.escape(target_name)}</b> обновлён: "
+        f"<b>{new_bal} 🪙</b> (<code>{sign}{delta} 🪙</code>)",
+        parse_mode="HTML",
+    )
+
+
+@games_router.message(Command("casino_reset", "reset_casino", "казино_сброс"))
+async def casino_reset_handler(message: Message, bot: Bot, is_admin: bool = False) -> None:
+    """Admin command to reset casino balances, leaderboard, and tables for a new season."""
+    await _perform_casino_reset(message, bot, is_admin=is_admin)
+
+
 @games_router.message(Command("games", "game", "casino", "казино", "игры", "ігри", "таверна"))
-async def games_hub_handler(message: Message, bot: Bot) -> None:
-    """Tavern Casino Hub launcher (Poker, European Roulette, Shared Credits & Leaderboard)."""
+async def games_hub_handler(message: Message, bot: Bot, is_admin: bool = False) -> None:
+    """Tavern Casino Hub launcher + admin subcommands (`/casino reset`, `/casino give`, `/casino set`)."""
+    tokens = (message.text or "").strip().split()
+    if len(tokens) >= 2:
+        sub = tokens[1].lower()
+        if sub in _CASINO_RESET_SUBS:
+            await _perform_casino_reset(message, bot, is_admin=is_admin)
+            return
+        if sub in _CASINO_GIVE_SUBS:
+            await _perform_casino_balance_cmd(message, "give", tokens[2:], is_admin=is_admin)
+            return
+        if sub in _CASINO_SET_SUBS:
+            await _perform_casino_balance_cmd(message, "set", tokens[2:], is_admin=is_admin)
+            return
+
     chat_id = message.chat.id
     games_manager.get_or_create_poker_table(chat_id)
     bot_username = await _resolve_bot_username(bot)
