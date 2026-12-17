@@ -234,6 +234,8 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
     """Fetch the latest TikTok video ID from a creator profile using yt-dlp flat-playlist."""
     import yt_dlp
 
+    from utils.cookies import get_cookies_file
+
     def _sync_check() -> FeedItem | None:
         opts: dict[str, Any] = {
             "extract_flat": True,
@@ -241,6 +243,16 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
             "quiet": True,
             "no_warnings": True,
         }
+        cookies_path = get_cookies_file()
+        if cookies_path:
+            opts["cookiefile"] = cookies_path
+        try:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+
+            opts["impersonate"] = ImpersonateTarget("chrome")
+        except Exception:
+            pass
+
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(profile_url, download=False) or {}
             entries = info.get("entries") or []
