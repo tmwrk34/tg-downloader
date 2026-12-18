@@ -316,16 +316,37 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
     tt_m = _TT_USER_RE.search(profile_url)
     handle = tt_m.group(1) if tt_m else profile_url.rstrip("/").split("@")[-1].split("?")[0]
 
-    def _run_ytdlp(target_url: str) -> FeedItem | None:
+    def _pick_newest_entry(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+        valid = [e for e in entries if isinstance(e, dict) and str(e.get("id") or "").strip()]
+        if not valid:
+            return None
+
+        def _sort_key(e: dict[str, Any]) -> tuple[int, int]:
+            ts = 0
+            try:
+                ts = int(e.get("timestamp") or 0)
+            except (TypeError, ValueError):
+                ts = 0
+            vid_num = 0
+            try:
+                vid_num = int(str(e.get("id") or "0"))
+            except ValueError:
+                vid_num = 0
+            return (ts, vid_num)
+
+        return max(valid, key=_sort_key)
+
+    def _run_ytdlp(target_url: str, *, use_cookies: bool = False) -> FeedItem | None:
         opts: dict[str, Any] = {
             "extract_flat": True,
-            "playlistend": 1,
+            "playlistend": 5,
             "quiet": True,
             "no_warnings": True,
         }
-        cookies_path = resolve_cookies_path()
-        if cookies_path.is_file() and cookies_path.stat().st_size > 0:
-            opts["cookiefile"] = str(cookies_path)
+        if use_cookies:
+            cookies_path = resolve_cookies_path()
+            if cookies_path.is_file() and cookies_path.stat().st_size > 0:
+                opts["cookiefile"] = str(cookies_path)
         try:
             from yt_dlp.networking.impersonate import ImpersonateTarget
 
@@ -336,23 +357,26 @@ async def fetch_latest_tiktok_item(profile_url: str) -> FeedItem | None:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(target_url, download=False) or {}
             entries = info.get("entries") or []
-            if not entries:
+            newest = _pick_newest_entry(entries)
+            if not newest:
                 return None
-            first = entries[0] or {}
-            vid = str(first.get("id") or "").strip()
+            vid = str(newest.get("id") or "").strip()
             if not vid:
                 return None
-            title = str(first.get("title") or first.get("description") or "New TikTok")[:140]
-            url = str(first.get("webpage_url") or first.get("url") or profile_url)
+            title = str(newest.get("title") or newest.get("description") or "New TikTok")[:140]
+            url = str(newest.get("webpage_url") or newest.get("url") or profile_url)
             return FeedItem(item_id=vid, title=title, url=url)
 
-    # Tier 1: yt-dlp directly on profile URL
-    try:
-        item = await asyncio.to_thread(_run_ytdlp, profile_url)
-        if item is not None:
-            return item
-    except Exception as exc:
-        logger.debug("TikTok yt-dlp check failed for %s: %s", profile_url, exc)
+    # Tier 1: yt-dlp directly on profile URL (cookie-less first so stale cookies don't break JS challenge)
+    for use_ck in (False, True):
+        try:
+            item = await asyncio.to_thread(_run_ytdlp, profile_url, use_cookies=use_ck)
+            if item is not None:
+                return item
+        except Exception as exc:
+            logger.debug(
+                "TikTok yt-dlp check (cookies=%s) failed for %s: %s", use_ck, profile_url, exc
+            )
 
     # Tier 2: curl_cffi Chrome TLS fetch -> parse HTML / retry yt-dlp with tiktokuser:<secUid>
     def _fetch_html_curl_cffi() -> str:

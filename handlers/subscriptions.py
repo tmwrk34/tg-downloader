@@ -18,6 +18,7 @@ subscriptions_router = Router(name="subscriptions")
 
 _SUB_LIST_ALIASES = {"list", "ls", "show", "список", "подписки", "підписки"}
 _SUB_DEL_ALIASES = {"del", "delete", "rm", "remove", "unsub", "удалить", "видалити"}
+_SUB_CHECK_ALIASES = {"check", "poll", "refresh", "проверить", "перевірити"}
 _SUB_HELP_ALIASES = {"help", "?", "помощь", "довідка"}
 
 
@@ -49,6 +50,27 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
 
     if not await is_chat_admin(message.bot, chat_id, user_id):
         await safe_reply(message, "⚠️ Только администраторы чата могут управлять подписками.")
+        return
+
+    if subcmd in _SUB_CHECK_ALIASES and len(parts) == 1:
+        from services.media.subscriptions import poll_subscriptions_once
+
+        status = await safe_reply(message, "🔄 Проверяю подписки на новые видео... ⏳")
+        cfg = getattr(bot, "config", None)
+        max_bytes = getattr(cfg, "max_payload_bytes", 50 * 1024 * 1024) if cfg else 50 * 1024 * 1024
+        count = await poll_subscriptions_once(
+            message.bot,
+            bot.dl_extras,
+            platform_registry=getattr(bot, "platform_registry", None),
+            worker_limiter=getattr(bot, "worker_limiter", None),
+            max_payload_bytes=max_bytes,
+        )
+        if count > 0:
+            await status.edit_text(
+                f"✅ Найдено и отправлено новых видео: <b>{count}</b>", parse_mode="HTML"
+            )
+        else:
+            await status.edit_text("ℹ️ Новых видео пока нет.")
         return
 
     if subcmd in _SUB_DEL_ALIASES:
