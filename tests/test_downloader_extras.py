@@ -642,3 +642,46 @@ async def test_media_url_handler_auto_downloads_youtube_music_as_audio(tmp_path:
     assert send_mock.call_args.kwargs["is_audio_only"] is True
     assert send_mock.call_args.kwargs["cache_key"] == "youtube:dQw4w9WgXcQ:audio"
     status_msg.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sub_list_and_del_subcommands_do_not_subscribe_to_channel():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from handlers.subscriptions import subscribe_command_handler
+
+    msg = AsyncMock()
+    msg.chat = SimpleNamespace(id=-100123)
+    msg.from_user = SimpleNamespace(id=42)
+    msg.bot = AsyncMock()
+    msg.reply_to_message = None
+
+    with (
+        patch("handlers.subscriptions.is_chat_admin", new=AsyncMock(return_value=True)),
+        patch(
+            "handlers.subscriptions.resolve_subscription_target", new=AsyncMock()
+        ) as mock_resolve,
+        patch(
+            "handlers.subscriptions.list_subscriptions_command_handler", new=AsyncMock()
+        ) as mock_list,
+    ):
+        await subscribe_command_handler(msg, SimpleNamespace(args="list"))
+        mock_list.assert_awaited_once_with(msg)
+        mock_resolve.assert_not_awaited()
+
+    with (
+        patch("handlers.subscriptions.is_chat_admin", new=AsyncMock(return_value=True)),
+        patch(
+            "handlers.subscriptions.bot.dl_extras.remove_subscription",
+            new=AsyncMock(return_value=True),
+        ) as mock_rm,
+        patch("handlers.subscriptions.safe_reply", new=AsyncMock()) as mock_reply,
+        patch(
+            "handlers.subscriptions.resolve_subscription_target", new=AsyncMock()
+        ) as mock_resolve,
+    ):
+        await subscribe_command_handler(msg, SimpleNamespace(args="del 2"))
+        mock_rm.assert_awaited_once_with(-100123, "2")
+        mock_resolve.assert_not_awaited()
+        assert "удалена" in mock_reply.await_args.args[1]

@@ -16,16 +16,63 @@ from utils.responses import safe_reply
 subscriptions_router = Router(name="subscriptions")
 
 
+_SUB_LIST_ALIASES = {"list", "ls", "show", "список", "подписки", "підписки"}
+_SUB_DEL_ALIASES = {"del", "delete", "rm", "remove", "unsub", "удалить", "видалити"}
+_SUB_HELP_ALIASES = {"help", "?", "помощь", "довідка"}
+
+
 @subscriptions_router.message(Command("sub", "subscribe", "підписатись", "подписаться"))
 async def subscribe_command_handler(message: Message, command: CommandObject) -> None:
-    """Subscribe this chat to a YouTube or TikTok creator (`/sub <url_or_@handle>` or reply to a link)."""
+    """Subscribe this chat to a YouTube or TikTok creator (`/sub <url_or_@handle>`, `/sub list`, `/sub del <id>`)."""
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
+
+    raw = (command.args or "").strip()
+    parts = raw.split(maxsplit=1) if raw else []
+    subcmd = parts[0].lower() if parts else ""
+
+    if subcmd in _SUB_LIST_ALIASES and len(parts) == 1:
+        await list_subscriptions_command_handler(message)
+        return
+
+    if subcmd in _SUB_HELP_ALIASES and len(parts) == 1:
+        await safe_reply(
+            message,
+            "🔔 Использование (или ответь <code>/sub</code> на сообщение со ссылкой):\n"
+            "• <code>/sub https://youtube.com/@channel</code> или <code>/sub yt @channel</code>\n"
+            "• <code>/sub https://tiktok.com/@username</code> или <code>/sub tt @username</code>\n"
+            "• <code>/sub list</code> (или <code>/subs_list</code>) — список подписок\n"
+            "• <code>/sub del &lt;id/название&gt;</code> (или <code>/unsub &lt;id&gt;</code>) — отписаться",
+            parse_mode="HTML",
+        )
+        return
+
     if not await is_chat_admin(message.bot, chat_id, user_id):
         await safe_reply(message, "⚠️ Только администраторы чата могут управлять подписками.")
         return
 
-    raw = (command.args or "").strip()
+    if subcmd in _SUB_DEL_ALIASES:
+        ident = parts[1].strip() if len(parts) > 1 else ""
+        if not ident:
+            await safe_reply(
+                message,
+                "Использование: <code>/sub del &lt;id или название&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+        removed = await bot.dl_extras.remove_subscription(chat_id, ident)
+        if removed:
+            await safe_reply(
+                message, f"🗑 Подписка <code>{html.escape(ident)}</code> удалена.", parse_mode="HTML"
+            )
+        else:
+            await safe_reply(
+                message,
+                f"⚠️ Подписка <code>{html.escape(ident)}</code> не найдена.",
+                parse_mode="HTML",
+            )
+        return
+
     if not raw and message.reply_to_message:
         raw = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
 
@@ -35,7 +82,8 @@ async def subscribe_command_handler(message: Message, command: CommandObject) ->
             "🔔 Использование (или ответь <code>/sub</code> на сообщение со ссылкой):\n"
             "• <code>/sub https://youtube.com/@channel</code> или <code>/sub yt @channel</code>\n"
             "• <code>/sub https://tiktok.com/@username</code> или <code>/sub tt @username</code>\n"
-            "Список подписок: <code>/subs_list</code> | Отписаться: <code>/unsub &lt;id/название&gt;</code>",
+            "• <code>/sub list</code> (или <code>/subs_list</code>) — список подписок\n"
+            "• <code>/sub del &lt;id/название&gt;</code> (или <code>/unsub &lt;id&gt;</code>) — отписаться",
             parse_mode="HTML",
         )
         return
